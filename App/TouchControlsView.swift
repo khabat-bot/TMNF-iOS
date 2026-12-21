@@ -1,202 +1,5 @@
 import UIKit
 
-// MARK: - Layout model
-
-/// One customizable on-screen button. Positions and sizes are stored as
-/// fractions of the screen, so the layout keeps working on other devices.
-struct ControlButtonSpec: Codable, Equatable {
-    var id: String
-    var label: String
-    var keyCode: String
-    var tapOnly: Bool
-    var cx: CGFloat      // center X, 0...1 of screen width
-    var cy: CGFloat      // center Y, 0...1 of screen height
-    var size: CGFloat    // side length, fraction of screen height
-    var opacity: CGFloat // 0.15...1
-
-    static let storageKey = "tmnfControlButtonsV1"
-
-    static func defaults() -> [ControlButtonSpec] {
-        [
-            ControlButtonSpec(id: "steerLeft", label: "◀", keyCode: "ArrowLeft", tapOnly: false, cx: 0.062, cy: 0.867, size: 0.215, opacity: 1),
-            ControlButtonSpec(id: "steerRight", label: "▶", keyCode: "ArrowRight", tapOnly: false, cx: 0.173, cy: 0.867, size: 0.215, opacity: 1),
-            ControlButtonSpec(id: "gas", label: "GAS", keyCode: "ArrowUp", tapOnly: false, cx: 0.938, cy: 0.867, size: 0.215, opacity: 1),
-            ControlButtonSpec(id: "brake", label: "BRAKE", keyCode: "ArrowDown", tapOnly: false, cx: 0.835, cy: 0.885, size: 0.180, opacity: 1),
-            ControlButtonSpec(id: "menuLeft", label: "◀", keyCode: "ArrowLeft", tapOnly: true, cx: 0.335, cy: 0.059, size: 0.113, opacity: 1),
-            ControlButtonSpec(id: "menuUp", label: "▲", keyCode: "ArrowUp", tapOnly: true, cx: 0.394, cy: 0.059, size: 0.113, opacity: 1),
-            ControlButtonSpec(id: "menuDown", label: "▼", keyCode: "ArrowDown", tapOnly: true, cx: 0.454, cy: 0.059, size: 0.113, opacity: 1),
-            ControlButtonSpec(id: "menuRight", label: "▶", keyCode: "ArrowRight", tapOnly: true, cx: 0.513, cy: 0.059, size: 0.113, opacity: 1),
-            ControlButtonSpec(id: "menuEnter", label: "Enter", keyCode: "Enter", tapOnly: true, cx: 0.581, cy: 0.059, size: 0.149, opacity: 1),
-            ControlButtonSpec(id: "menuEsc", label: "Esc", keyCode: "Escape", tapOnly: true, cx: 0.649, cy: 0.059, size: 0.123, opacity: 1)
-        ]
-    }
-
-    static func load() -> [ControlButtonSpec] {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
-              let list = try? JSONDecoder().decode([ControlButtonSpec].self, from: data),
-              !list.isEmpty else {
-            return defaults()
-        }
-        return list
-    }
-
-    static func save(_ list: [ControlButtonSpec]) {
-        guard let data = try? JSONEncoder().encode(list) else { return }
-        UserDefaults.standard.set(data, forKey: storageKey)
-    }
-}
-
-/// Turns a short key name typed by the user (for example "F2", "G", "Enter")
-/// into a button label and a `KeyboardEvent.code` value.
-enum KeyCatalog {
-    static func parse(_ raw: String) -> (label: String, code: String)? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty { return nil }
-        let lower = text.lowercased()
-
-        let special: [String: (String, String)] = [
-            "up": ("▲", "ArrowUp"), "arrowup": ("▲", "ArrowUp"), "↑": ("▲", "ArrowUp"),
-            "down": ("▼", "ArrowDown"), "arrowdown": ("▼", "ArrowDown"), "↓": ("▼", "ArrowDown"),
-            "left": ("◀", "ArrowLeft"), "arrowleft": ("◀", "ArrowLeft"), "←": ("◀", "ArrowLeft"),
-            "right": ("▶", "ArrowRight"), "arrowright": ("▶", "ArrowRight"), "→": ("▶", "ArrowRight"),
-            "enter": ("Enter", "Enter"), "return": ("Enter", "Enter"),
-            "esc": ("Esc", "Escape"), "escape": ("Esc", "Escape"),
-            "space": ("Space", "Space"), "spacebar": ("Space", "Space"),
-            "tab": ("Tab", "Tab"),
-            "backspace": ("Bksp", "Backspace"),
-            "delete": ("Del", "Delete"), "del": ("Del", "Delete"),
-            "insert": ("Ins", "Insert"), "home": ("Home", "Home"), "end": ("End", "End"),
-            "pageup": ("PgUp", "PageUp"), "pagedown": ("PgDn", "PageDown"),
-            "shift": ("Shift", "ShiftLeft"), "ctrl": ("Ctrl", "ControlLeft"), "control": ("Ctrl", "ControlLeft"),
-            "alt": ("Alt", "AltLeft"), "option": ("Alt", "AltLeft"),
-            "numpadenter": ("Enter", "NumpadEnter")
-        ]
-        if let found = special[lower] { return found }
-
-        if lower.range(of: "^f([1-9]|1[0-2])$", options: .regularExpression) != nil {
-            let code = lower.uppercased()
-            return (code, code)
-        }
-        if lower.count == 1, let c = lower.first, c.isASCII {
-            if c.isNumber { return (String(c), "Digit" + String(c)) }
-            if c.isLetter {
-                let up = String(c).uppercased()
-                return (up, "Key" + up)
-            }
-        }
-        let rawCodePattern = "^(Key[A-Z]|Digit[0-9]|Numpad[0-9A-Za-z]+|Shift(Left|Right)|Control(Left|Right)|Alt(Left|Right)|Bracket(Left|Right)|Semicolon|Quote|Comma|Period|Slash|Backslash|Minus|Equal|Backquote)$"
-        if text.range(of: rawCodePattern, options: .regularExpression) != nil {
-            return (labelFor(code: text), text)
-        }
-        return nil
-    }
-
-    private static func labelFor(code: String) -> String {
-        if code.hasPrefix("Key"), code.count == 4 { return String(code.suffix(1)) }
-        if code.hasPrefix("Digit"), code.count == 6 { return String(code.suffix(1)) }
-        return code
-    }
-}
-
-// MARK: - Key button
-
-/// A button that reports press and release, so several buttons can be held
-/// at the same time (steering + accelerate + brake).
-final class KeyButton: UIButton {
-    var specID: String = ""
-    var keyCode: String = ""
-    var isTapOnly: Bool = false
-    var fixedCornerRadius: CGFloat = 0
-    var isEditing: Bool = false
-    var isSelectedForEdit: Bool = false {
-        didSet { refreshLook() }
-    }
-    var onDown: ((String) -> Void)?
-    var onUp: ((String) -> Void)?
-    var onTap: ((String) -> Void)?
-
-    private var active = false
-    private let idleColor = UIColor(white: 0.04, alpha: 0.42)
-    private let activeColor = UIColor(red: 0.48, green: 0.93, blue: 0.18, alpha: 0.62)
-    private let normalBorder = UIColor(white: 1, alpha: 0.30).cgColor
-    private let editBorder = UIColor(white: 1, alpha: 0.85).cgColor
-    private let selectedBorder = UIColor(red: 1.0, green: 0.85, blue: 0.2, alpha: 1).cgColor
-
-    override var isHighlighted: Bool {
-        didSet { refreshLook() }
-    }
-
-    func apply(spec: ControlButtonSpec) {
-        specID = spec.id
-        keyCode = spec.keyCode
-        isTapOnly = spec.tapOnly
-        fixedCornerRadius = spec.tapOnly ? 9 : 0
-        alpha = max(0.15, min(1, spec.opacity))
-        setTitle(spec.label, for: .normal)
-        setNeedsLayout()
-        refreshLook()
-    }
-
-    func refreshLook() {
-        backgroundColor = (isHighlighted || active) && !isEditing ? activeColor : idleColor
-        if isEditing {
-            layer.borderColor = isSelectedForEdit ? selectedBorder : editBorder
-            layer.borderWidth = isSelectedForEdit ? 2.5 : 2
-        } else {
-            layer.borderColor = normalBorder
-            layer.borderWidth = 1.5
-        }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let side = min(bounds.width, bounds.height)
-        layer.cornerRadius = fixedCornerRadius > 0 ? min(fixedCornerRadius, side / 2) : side / 2
-        let count = title(for: .normal)?.count ?? 1
-        let ratio: CGFloat
-        if isTapOnly {
-            ratio = count <= 1 ? 0.40 : (count <= 3 ? 0.32 : 0.26)
-        } else {
-            ratio = count <= 1 ? 0.38 : (count <= 4 ? 0.24 : 0.17)
-        }
-        titleLabel?.font = .systemFont(ofSize: max(9, side * ratio), weight: isTapOnly ? .bold : .heavy)
-    }
-
-    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        if isEditing { return false }
-        let keep = super.beginTracking(touch, with: event)
-        if keep && !active {
-            active = true
-            refreshLook()
-            if isTapOnly {
-                onTap?(keyCode)
-            } else {
-                onDown?(keyCode)
-            }
-        }
-        return keep
-    }
-
-    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
-        super.endTracking(touch, with: event)
-        finish()
-    }
-
-    override func cancelTracking(with event: UIEvent?) {
-        super.cancelTracking(with: event)
-        finish()
-    }
-
-    func finish() {
-        guard active else { return }
-        active = false
-        refreshLook()
-        if !isTapOnly {
-            onUp?(keyCode)
-        }
-    }
-}
-
 // MARK: - Overlay
 
 /// Transparent overlay with the touch controls. Touches outside the buttons
@@ -211,6 +14,11 @@ final class TouchControlsView: UIView {
     var onPickFps: (() -> Void)?
     var onRequestAddKey: (() -> Void)?
     var onEditModeChanged: ((Bool) -> Void)?
+    var onPointerSetPos: ((CGPoint) -> Void)?
+    var onPointerMove: ((CGPoint) -> Void)?
+    var onPointerDown: (() -> Void)?
+    var onPointerUp: (() -> Void)?
+    var onPointerClick: (() -> Void)?
 
     private var specs: [ControlButtonSpec] = []
     private var buttons: [String: KeyButton] = [:]
@@ -218,11 +26,25 @@ final class TouchControlsView: UIView {
     private(set) var isEditing = false
     private var controlsVisible = false
     private var pinchBaseSize: CGFloat = 0
+    private(set) var pointerMode: PointerMode = PointerMode.load()
 
     private let setupButton = TouchControlsView.makePill("Setup file")
     private let keysButton = TouchControlsView.makePill("Hide keys")
     private let fpsButton = TouchControlsView.makePill("FPS: 60")
+    private let pointerButton = TouchControlsView.makePill("Pointer: Pad")
     private let editButton = TouchControlsView.makePill("Edit")
+    private let clickButton = HoldButton(frame: .zero)
+    private let cursorView = PointerCursorView(frame: .zero)
+
+    private var cursorPoint = CGPoint.zero
+    private var cursorHiddenWork: DispatchWorkItem?
+    private weak var padTouch: UITouch?
+    private var padTouchStart = CGPoint.zero
+    private var padTouchLast = CGPoint.zero
+    private var padTouchStartTime: TimeInterval = 0
+    private var padTouchMoved = false
+    private var clickHeld = false
+    private let cursorSide: CGFloat = 30
 
     private let editPanel = UIView()
     private let hintLabel = UILabel()
@@ -251,17 +73,49 @@ final class TouchControlsView: UIView {
             addSubview(button)
         }
 
-        for pill in [setupButton, keysButton, fpsButton, editButton] {
+        for pill in [setupButton, keysButton, fpsButton, pointerButton, editButton] {
             addSubview(pill)
         }
         setupButton.addTarget(self, action: #selector(handleSetupTap), for: .touchUpInside)
         keysButton.addTarget(self, action: #selector(handleKeysTap), for: .touchUpInside)
         fpsButton.addTarget(self, action: #selector(handleFpsTap), for: .touchUpInside)
+        pointerButton.addTarget(self, action: #selector(handlePointerTap), for: .touchUpInside)
         editButton.addTarget(self, action: #selector(handleEditTap), for: .touchUpInside)
+
+        clickButton.setTitle("Click", for: .normal)
+        clickButton.setTitleColor(.white, for: .normal)
+        clickButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold)
+        clickButton.backgroundColor = UIColor(white: 0.04, alpha: 0.5)
+        clickButton.layer.cornerCurve = .continuous
+        clickButton.layer.borderWidth = 1.5
+        clickButton.layer.borderColor = UIColor(white: 1, alpha: 0.35).cgColor
+        clickButton.layer.shadowColor = UIColor.black.cgColor
+        clickButton.layer.shadowOpacity = 0.35
+        clickButton.layer.shadowRadius = 4
+        clickButton.layer.shadowOffset = CGSize(width: 0, height: 2)
+        clickButton.isMultipleTouchEnabled = true
+        clickButton.onDown = { [weak self] in
+            guard let self = self else { return }
+            self.clickHeld = true
+            self.showCursor()
+            self.onPointerDown?()
+        }
+        clickButton.onUp = { [weak self] in
+            guard let self = self else { return }
+            self.clickHeld = false
+            self.onPointerUp?()
+            self.scheduleCursorHide(after: 1.2)
+        }
+        addSubview(clickButton)
 
         buildEditPanel()
         addSubview(editPanel)
         editPanel.isHidden = true
+
+        cursorView.frame = CGRect(x: 0, y: 0, width: cursorSide, height: cursorSide)
+        cursorView.isHidden = true
+        addSubview(cursorView)
+        updatePointerUI()
 
         setControlsVisible(false)
     }
@@ -322,6 +176,7 @@ final class TouchControlsView: UIView {
 
     func setEditing(_ on: Bool) {
         guard isEditing != on else { return }
+        if on { cancelPointerPress() }
         isEditing = on
         editButton.setTitle(on ? "Done" : "Edit", for: .normal)
         selectedID = nil
@@ -329,6 +184,7 @@ final class TouchControlsView: UIView {
             button.isEditing = on
             button.isSelectedForEdit = false
             button.finish()
+            button.gestureRecognizers?.forEach { $0.isEnabled = on }
             button.refreshLook()
         }
         editPanel.isHidden = !(on && controlsVisible)
@@ -360,6 +216,13 @@ final class TouchControlsView: UIView {
         tap.requiresExclusiveTouchType = false
         pan.requiresExclusiveTouchType = false
         pinch.requiresExclusiveTouchType = false
+        // Edit gestures stay off during play, so they never cancel a held key.
+        tap.isEnabled = false
+        pan.isEnabled = false
+        pinch.isEnabled = false
+        tap.cancelsTouchesInView = false
+        pan.cancelsTouchesInView = false
+        pinch.cancelsTouchesInView = false
         button.addGestureRecognizer(tap)
         button.addGestureRecognizer(pan)
         button.addGestureRecognizer(pinch)
@@ -556,6 +419,124 @@ final class TouchControlsView: UIView {
         ControlButtonSpec.save(specs)
     }
 
+    // MARK: - Trackpad pointer
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard pointerMode == .pad, !isEditing, padTouch == nil, let touch = touches.first else { return }
+        padTouch = touch
+        let loc = touch.location(in: self)
+        padTouchStart = loc
+        padTouchLast = loc
+        padTouchStartTime = touch.timestamp
+        padTouchMoved = false
+        clampCursor()
+        showCursor()
+        onPointerSetPos?(cursorPoint)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let owner = padTouch, let touch = touches.first(where: { $0 === owner }) else { return }
+        let loc = touch.location(in: self)
+        let dx = loc.x - padTouchLast.x
+        let dy = loc.y - padTouchLast.y
+        padTouchLast = loc
+        if hypot(loc.x - padTouchStart.x, loc.y - padTouchStart.y) > 8 { padTouchMoved = true }
+        if dx != 0 || dy != 0 {
+            moveCursor(dx: dx, dy: dy)
+            onPointerMove?(CGPoint(x: dx, y: dy))
+        }
+        showCursor()
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let owner = padTouch, let touch = touches.first(where: { $0 === owner }) else { return }
+        padTouch = nil
+        let loc = touch.location(in: self)
+        let moved = padTouchMoved || hypot(loc.x - padTouchStart.x, loc.y - padTouchStart.y) > 10
+        let duration = touch.timestamp - padTouchStartTime
+        if !moved && duration < 0.45 {
+            // A short tap without movement is a left click at the cursor.
+            showCursor()
+            onPointerClick?()
+        }
+        scheduleCursorHide(after: 1.2)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let owner = padTouch, touches.contains(where: { $0 === owner }) else { return }
+        padTouch = nil
+        scheduleCursorHide(after: 1.2)
+    }
+
+    private func updatePointerUI() {
+        pointerButton.setTitle(pointerMode == .pad ? "Pointer: Pad" : "Pointer: Touch", for: .normal)
+        clickButton.isHidden = pointerMode != .pad
+        if pointerMode != .pad { hideCursor() }
+        setNeedsLayout()
+    }
+
+    private func moveCursor(dx: CGFloat, dy: CGFloat) {
+        cursorPoint.x = min(max(cursorPoint.x + dx, 0), max(0, bounds.width))
+        cursorPoint.y = min(max(cursorPoint.y + dy, 0), max(0, bounds.height))
+        positionCursor()
+    }
+
+    private func clampCursor() {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        if cursorPoint == .zero { cursorPoint = CGPoint(x: bounds.midX, y: bounds.midY) }
+        cursorPoint.x = min(max(cursorPoint.x, 0), bounds.width)
+        cursorPoint.y = min(max(cursorPoint.y, 0), bounds.height)
+        positionCursor()
+    }
+
+    private func positionCursor() {
+        let scale = cursorSide / 24.0
+        cursorView.frame = CGRect(
+            x: cursorPoint.x - scale,
+            y: cursorPoint.y - scale,
+            width: cursorSide,
+            height: cursorSide
+        )
+    }
+
+    private func showCursor() {
+        guard pointerMode == .pad else { return }
+        cursorHiddenWork?.cancel()
+        cursorHiddenWork = nil
+        cursorView.isHidden = false
+    }
+
+    private func hideCursor() {
+        cursorHiddenWork?.cancel()
+        cursorHiddenWork = nil
+        cursorView.isHidden = true
+    }
+
+    private func scheduleCursorHide(after delay: TimeInterval) {
+        cursorHiddenWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            if self.padTouch == nil && !self.clickHeld { self.cursorView.isHidden = true }
+        }
+        cursorHiddenWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Ends any pointer press (used for edit mode, app switch, mode change).
+    func cancelPointerPress() {
+        padTouch = nil
+        clickHeld = false
+        clickButton.finish()
+        hideCursor()
+    }
+
+    @objc private func handlePointerTap() {
+        pointerMode = pointerMode == .pad ? .touch : .pad
+        pointerMode.save()
+        cancelPointerPress()
+        updatePointerUI()
+    }
+
     // MARK: - Layout
 
     private func applyFrames() {
@@ -584,9 +565,9 @@ final class TouchControlsView: UIView {
 
         // Launcher pills, bottom-center.
         let pillHeight: CGFloat = 30
-        let widths: [CGFloat] = [92, 88, 84, 58]
-        let pills = [setupButton, keysButton, fpsButton, editButton]
-        let pillGap: CGFloat = 6
+        let widths: [CGFloat] = [84, 88, 104, 92, 56]
+        let pills = [setupButton, keysButton, fpsButton, pointerButton, editButton]
+        let pillGap: CGFloat = 5
         let total = widths.reduce(0, +) + pillGap * CGFloat(pills.count - 1)
         var px = (w - total) / 2
         let py = h - ins.bottom - 6 - pillHeight
@@ -598,12 +579,25 @@ final class TouchControlsView: UIView {
         // Edit panel, top-center.
         let panelWidth = min(max(200, w - 2 * max(12, max(ins.left, ins.right)) - 12), 640)
         editPanel.frame = CGRect(x: (w - panelWidth) / 2, y: ins.top + 52, width: panelWidth, height: 42)
+
+        // Mouse click button (press and hold = drag), right side, pad mode only.
+        let clickSide: CGFloat = 64
+        clickButton.frame = CGRect(
+            x: w - ins.right - 12 - clickSide,
+            y: h * 0.42 - clickSide / 2,
+            width: clickSide,
+            height: clickSide
+        )
+        clickButton.layer.cornerRadius = clickSide / 2
+        clampCursor()
     }
 
-    /// Pass through touches that do not land on a control.
+    /// Pass through touches that do not land on a control (direct-touch mode).
+    /// In pad mode the overlay takes empty-area touches to move the pointer.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
-        return hit === self ? nil : hit
+        if hit === self { return pointerMode == .pad ? self : nil }
+        return hit
     }
 
     override func safeAreaInsetsDidChange() {
