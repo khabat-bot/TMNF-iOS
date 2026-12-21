@@ -14,6 +14,8 @@ final class GameViewController: UIViewController {
     private var keysVisible = true
     private var manualShow = false
     private var pressedKeys: Set<String> = []
+    /// Frame rate limit: 30, 60, 90, 120, or 0 for uncapped. Default 60.
+    private var fpsLimit: Int = 60
 
     private var exeURL: URL?
     private var exeScopeActive = false
@@ -37,6 +39,9 @@ final class GameViewController: UIViewController {
         view.backgroundColor = .black
 
         keysVisible = UserDefaults.standard.object(forKey: "keysVisible") as? Bool ?? true
+        if UserDefaults.standard.object(forKey: "fpsLimit") != nil {
+            fpsLimit = UserDefaults.standard.integer(forKey: "fpsLimit")
+        }
 
         serverPort = server.start()
         guard serverPort > 0 else {
@@ -66,7 +71,13 @@ final class GameViewController: UIViewController {
         webView.scrollView.bounces = false
         webView.scrollView.showsVerticalScrollIndicator = false
         webView.scrollView.showsHorizontalScrollIndicator = false
+        // Touch input must reach the page at once. The scroll view must not
+        // delay, cancel, or steal touches that the game pointer needs.
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.delaysContentTouches = false
+        webView.scrollView.canCancelContentTouches = false
         webView.allowsBackForwardNavigationGestures = false
+        webView.allowsLinkPreview = false
         self.webView = webView
         view.addSubview(webView)
 
@@ -76,7 +87,18 @@ final class GameViewController: UIViewController {
         overlay.onTap = { [weak self] code in self?.tapKey(code) }
         overlay.onPickSetup = { [weak self] in self?.pickSetupFile() }
         overlay.onToggleKeys = { [weak self] in self?.toggleKeys() }
+        overlay.onPickFps = { [weak self] in self?.pickFpsLimit() }
+        overlay.onRequestAddKey = { [weak self] in self?.promptForNewKey() }
+        overlay.onEditModeChanged = { [weak self] editing in
+            guard let self = self else { return }
+            if editing {
+                self.manualShow = true
+                self.keysVisible = true
+            }
+            self.updateControlsVisibility()
+        }
         self.overlay = overlay
+        overlay.setFpsTitle(fpsTitle())
         view.addSubview(overlay)
 
         loadGamePage()
@@ -127,7 +149,11 @@ final class GameViewController: UIViewController {
         comps.port = serverPort
         comps.path = "/"
         // "off" hides the page's own touch overlay; the native overlay replaces it.
-        comps.queryItems = [URLQueryItem(name: "touch", value: "off")]
+        let fpsValue = fpsLimit > 0 ? String(fpsLimit) : "uncapped"
+        comps.queryItems = [
+            URLQueryItem(name: "touch", value: "off"),
+            URLQueryItem(name: "fps", value: fpsValue)
+        ]
         guard let url = comps.url else { return }
         webView.load(URLRequest(url: url))
     }
@@ -187,6 +213,7 @@ final class GameViewController: UIViewController {
     }
 
     private func toggleKeys() {
+        if overlay.isEditing { return }
         if gameStarted {
             keysVisible.toggle()
             UserDefaults.standard.set(keysVisible, forKey: "keysVisible")
@@ -210,6 +237,61 @@ final class GameViewController: UIViewController {
 
     @objc private func appWillResignActive() {
         releaseAllKeys()
+        evaluateTouch("window.__tmnfTouch && window.__tmnfTouch.releaseAll();")
+    }
+
+    // MARK: - Frame rate limit
+
+    private func fpsTitle() -> String {
+        return fpsLimit > 0 ? "FPS: \(fpsLimit)" : "FPS: Max"
+    }
+
+    private func pickFpsLimit() {
+        let alert = UIAlertController(title: "Frame rate limit", message: "60 is the default.", preferredStyle: .alert)
+        let options: [(String, Int)] = [("30", 30), ("60", 60), ("90", 90), ("120", 120), ("Uncapped", 0)]
+        for (label, value) in options {
+            let mark = value == fpsLimit ? "  ✓" : ""
+            alert.addAction(UIAlertAction(title: label + mark, style: .default) { [weak self] _ in
+                self?.setFpsLimit(value)
+            })
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func setFpsLimit(_ value: Int) {
+        fpsLimit = value
+        UserDefaults.standard.set(value, forKey: "fpsLimit")
+        overlay.setFpsTitle(fpsTitle())
+        let raw = value > 0 ? String(value) : "uncapped"
+        evaluateTouch("window.__tmnfSetFpsLimit && window.__tmnfSetFpsLimit('\(raw)');")
+    }
+
+    // MARK: - Add key button
+
+    private func promptForNewKey() {
+        let alert = UIAlertController(
+            title: "Add a key",
+            message: "Type a key name: F2, G, 5, Enter, Esc, Space, Up, Tab, PgUp, Shift...",
+            preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.placeholder = "Key name (for example F2)"
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+            field.returnKeyType = .done
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Add", style: .default) { [weak self, weak alert] _ in
+            guard let self = self else { return }
+            let text = alert?.textFields?.first?.text ?? ""
+            guard let key = KeyCatalog.parse(text) else {
+                self.showAlert(title: "Unknown key", message: "Use a key name like F2, G, 5, Enter, Esc, Space, Up, Down, Left, Right, Tab, Backspace, Delete, Shift, Ctrl, Alt.")
+                return
+            }
+            self.overlay.addKey(label: key.label, code: key.code)
+        })
+        present(alert, animated: true)
     }
 
     @objc private func appDidBecomeActive() {

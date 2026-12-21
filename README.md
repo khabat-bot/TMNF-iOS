@@ -18,15 +18,23 @@ multiplayer needs the desktop relay binary and is not supported here.
     serves the bundled `Web/` folder and, when picked natively, the setup exe
     with HTTP byte ranges.
   - `TouchControlsView.swift` - transparent touch overlay: steer left/right,
-    GAS, BRAKE, menu keys (arrows, Enter, Esc), plus "Setup file" and
-    "Hide keys" / "Show keys" buttons.
+    GAS, BRAKE, menu keys (arrows, Enter, Esc), plus "Setup file",
+    "Hide keys" / "Show keys", "FPS" and "Edit" buttons. Every button can be
+    moved, resized, made more transparent, added and deleted in edit mode.
+    The layout is saved in `UserDefaults` (`tmnfControlButtonsV1`).
   - `KeyBridge.swift` - JS injected at document start. It sends real
     `KeyboardEvent`s into the page so the port's own input bridge
-    (`src/runtime/input_bridge.js`) handles them.
+    (`src/runtime/input_bridge.js`) handles them. Any key code can be sent
+    (for example `F2`, `KeyG`, `Digit5`).
 - `patches/web-ios-hooks.patch` - the only change to the upstream port:
   - `main.js` exposes `window.__tmnfNativeImport()`.
+  - `main.js` adds the frame rate limit (`30`, `60`, `90`, `120`, uncapped)
+    and `window.__tmnfSetFpsLimit()`.
   - `import_worker.js` can read the setup file from a URL with byte ranges
     (used by the native picker). The normal file input path is unchanged.
+  - `input_bridge.js` maps canvas touches to the in-game mouse pointer from
+    the canvas content box, and always ends the press on touch end, touch
+    cancel, page hide and focus loss.
 - `scripts/sync_web.sh` - builds `Web/` from upstream `rstreefland/tmnf-wasm`
   (`npm run build:pages`) and applies the patch. `Web/` is generated output and
   is not committed. The script runs before local Xcode builds and in CI.
@@ -44,9 +52,21 @@ multiplayer needs the desktop relay binary and is not supported here.
    page's own touch overlay; the native overlay replaces it.
 3. Touch buttons call `window.__tmnfTouch.down(code)` / `up(code)`, which
    dispatch `keydown` / `keyup` with `code` = `ArrowLeft`, `ArrowRight`,
-   `ArrowUp`, `ArrowDown`, `Enter`, `Escape`. The Menu arrow keys are taps
-   (90 ms down-up); steer, GAS and BRAKE are held while the finger is down.
-4. Setup exe:
+   `ArrowUp`, `ArrowDown`, `Enter`, `Escape`, or any key added in edit mode.
+   The Menu arrow keys are taps (90 ms down-up); steer, GAS and BRAKE are
+   held while the finger is down.
+4. Pointer (mouse in the game menus): the WKWebView scroll view does not
+   scroll or delay touches. Touches that miss the buttons reach the page's
+   own canvas touch handler, which maps the touch point to the canvas pixel
+   and sends a left-button press at that point. Touch end, touch cancel,
+   blur and page hide always send the button release.
+5. Edit mode ("Edit" pill): drag a button to move it, pinch it or use the
+   sliders to change size and opacity, switch "Tap" on or off, delete the
+   selected button, or press "+ Add key" and type a key name (for example
+   `F2`, `G`, `5`, `Enter`, `Space`). The layout is saved on the device.
+6. Frame rate ("FPS" pill): choose 30, 60 (default), 90, 120 or Uncapped.
+   The choice is saved. 90 / 120 need a ProMotion screen to show more frames.
+7. Setup exe:
    - The page's own "Choose Setup File" button (Files app) is still there.
      iOS may grey out `.exe` files there, because of `accept=".exe"`.
    - The native "Setup file" button always works. It opens the Files picker
