@@ -1,5 +1,311 @@
 import UIKit
 
+// MARK: - Layout model
+
+/// One customizable on-screen button. Positions and sizes are stored as
+/// fractions of the screen, so the layout keeps working on other devices.
+struct ControlButtonSpec: Codable, Equatable {
+    var id: String
+    var label: String
+    var keyCode: String
+    var tapOnly: Bool
+    var cx: CGFloat      // center X, 0...1 of screen width
+    var cy: CGFloat      // center Y, 0...1 of screen height
+    var size: CGFloat    // side length, fraction of screen height
+    var opacity: CGFloat // 0.15...1
+
+    static let storageKey = "tmnfControlButtonsV1"
+
+    static func defaults() -> [ControlButtonSpec] {
+        [
+            ControlButtonSpec(id: "steerLeft", label: "◀", keyCode: "ArrowLeft", tapOnly: false, cx: 0.062, cy: 0.867, size: 0.215, opacity: 1),
+            ControlButtonSpec(id: "steerRight", label: "▶", keyCode: "ArrowRight", tapOnly: false, cx: 0.173, cy: 0.867, size: 0.215, opacity: 1),
+            ControlButtonSpec(id: "gas", label: "GAS", keyCode: "ArrowUp", tapOnly: false, cx: 0.938, cy: 0.867, size: 0.215, opacity: 1),
+            ControlButtonSpec(id: "brake", label: "BRAKE", keyCode: "ArrowDown", tapOnly: false, cx: 0.835, cy: 0.885, size: 0.180, opacity: 1),
+            ControlButtonSpec(id: "menuLeft", label: "◀", keyCode: "ArrowLeft", tapOnly: true, cx: 0.335, cy: 0.059, size: 0.113, opacity: 1),
+            ControlButtonSpec(id: "menuUp", label: "▲", keyCode: "ArrowUp", tapOnly: true, cx: 0.394, cy: 0.059, size: 0.113, opacity: 1),
+            ControlButtonSpec(id: "menuDown", label: "▼", keyCode: "ArrowDown", tapOnly: true, cx: 0.454, cy: 0.059, size: 0.113, opacity: 1),
+            ControlButtonSpec(id: "menuRight", label: "▶", keyCode: "ArrowRight", tapOnly: true, cx: 0.513, cy: 0.059, size: 0.113, opacity: 1),
+            ControlButtonSpec(id: "menuEnter", label: "Enter", keyCode: "Enter", tapOnly: true, cx: 0.581, cy: 0.059, size: 0.149, opacity: 1),
+            ControlButtonSpec(id: "menuEsc", label: "Esc", keyCode: "Escape", tapOnly: true, cx: 0.649, cy: 0.059, size: 0.123, opacity: 1)
+        ]
+    }
+
+    static func load() -> [ControlButtonSpec] {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let list = try? JSONDecoder().decode([ControlButtonSpec].self, from: data),
+              !list.isEmpty else {
+            return defaults()
+        }
+        return list
+    }
+
+    static func save(_ list: [ControlButtonSpec]) {
+        guard let data = try? JSONEncoder().encode(list) else { return }
+        UserDefaults.standard.set(data, forKey: storageKey)
+    }
+}
+
+/// Turns a short key name typed by the user (for example "F2", "G", "Enter")
+/// into a button label and a `KeyboardEvent.code` value.
+enum KeyCatalog {
+    static func parse(_ raw: String) -> (label: String, code: String)? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return nil }
+        let lower = text.lowercased()
+
+        let special: [String: (String, String)] = [
+            "up": ("▲", "ArrowUp"), "arrowup": ("▲", "ArrowUp"), "↑": ("▲", "ArrowUp"),
+            "down": ("▼", "ArrowDown"), "arrowdown": ("▼", "ArrowDown"), "↓": ("▼", "ArrowDown"),
+            "left": ("◀", "ArrowLeft"), "arrowleft": ("◀", "ArrowLeft"), "←": ("◀", "ArrowLeft"),
+            "right": ("▶", "ArrowRight"), "arrowright": ("▶", "ArrowRight"), "→": ("▶", "ArrowRight"),
+            "enter": ("Enter", "Enter"), "return": ("Enter", "Enter"),
+            "esc": ("Esc", "Escape"), "escape": ("Esc", "Escape"),
+            "space": ("Space", "Space"), "spacebar": ("Space", "Space"),
+            "tab": ("Tab", "Tab"),
+            "backspace": ("Bksp", "Backspace"),
+            "delete": ("Del", "Delete"), "del": ("Del", "Delete"),
+            "insert": ("Ins", "Insert"), "home": ("Home", "Home"), "end": ("End", "End"),
+            "pageup": ("PgUp", "PageUp"), "pagedown": ("PgDn", "PageDown"),
+            "shift": ("Shift", "ShiftLeft"), "ctrl": ("Ctrl", "ControlLeft"), "control": ("Ctrl", "ControlLeft"),
+            "alt": ("Alt", "AltLeft"), "option": ("Alt", "AltLeft"),
+            "numpadenter": ("Enter", "NumpadEnter")
+        ]
+        if let found = special[lower] { return found }
+
+        if lower.range(of: "^f([1-9]|1[0-2])$", options: .regularExpression) != nil {
+            let code = lower.uppercased()
+            return (code, code)
+        }
+        if lower.count == 1, let c = lower.first, c.isASCII {
+            if c.isNumber { return (String(c), "Digit" + String(c)) }
+            if c.isLetter {
+                let up = String(c).uppercased()
+                return (up, "Key" + up)
+            }
+        }
+        let rawCodePattern = "^(Key[A-Z]|Digit[0-9]|Numpad[0-9A-Za-z]+|Shift(Left|Right)|Control(Left|Right)|Alt(Left|Right)|Bracket(Left|Right)|Semicolon|Quote|Comma|Period|Slash|Backslash|Minus|Equal|Backquote)$"
+        if text.range(of: rawCodePattern, options: .regularExpression) != nil {
+            return (labelFor(code: text), text)
+        }
+        return nil
+    }
+
+    private static func labelFor(code: String) -> String {
+        if code.hasPrefix("Key"), code.count == 4 { return String(code.suffix(1)) }
+        if code.hasPrefix("Digit"), code.count == 6 { return String(code.suffix(1)) }
+        return code
+    }
+}
+
+// MARK: - Key button
+
+/// A button that reports press and release, so several buttons can be held
+/// at the same time (steering + accelerate + brake).
+final class KeyButton: UIButton {
+    var specID: String = ""
+    var keyCode: String = ""
+    var isTapOnly: Bool = false
+    var fixedCornerRadius: CGFloat = 0
+    var isEditing: Bool = false
+    var isSelectedForEdit: Bool = false {
+        didSet { refreshLook() }
+    }
+    var onDown: ((String) -> Void)?
+    var onUp: ((String) -> Void)?
+    var onTap: ((String) -> Void)?
+
+    private weak var activeTouch: UITouch?
+    private var active = false
+    private let idleColor = UIColor(white: 0.04, alpha: 0.42)
+    private let activeColor = UIColor(red: 0.48, green: 0.93, blue: 0.18, alpha: 0.62)
+    private let normalBorder = UIColor(white: 1, alpha: 0.30).cgColor
+    private let editBorder = UIColor(white: 1, alpha: 0.85).cgColor
+    private let selectedBorder = UIColor(red: 1.0, green: 0.85, blue: 0.2, alpha: 1).cgColor
+
+    override var isHighlighted: Bool {
+        didSet { refreshLook() }
+    }
+
+    func apply(spec: ControlButtonSpec) {
+        specID = spec.id
+        keyCode = spec.keyCode
+        isTapOnly = spec.tapOnly
+        fixedCornerRadius = spec.tapOnly ? 9 : 0
+        alpha = max(0.15, min(1, spec.opacity))
+        setTitle(spec.label, for: .normal)
+        setNeedsLayout()
+        refreshLook()
+    }
+
+    func refreshLook() {
+        backgroundColor = (isHighlighted || active) && !isEditing ? activeColor : idleColor
+        if isEditing {
+            layer.borderColor = isSelectedForEdit ? selectedBorder : editBorder
+            layer.borderWidth = isSelectedForEdit ? 2.5 : 2
+        } else {
+            layer.borderColor = normalBorder
+            layer.borderWidth = 1.5
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let side = min(bounds.width, bounds.height)
+        layer.cornerRadius = fixedCornerRadius > 0 ? min(fixedCornerRadius, side / 2) : side / 2
+        let count = title(for: .normal)?.count ?? 1
+        let ratio: CGFloat
+        if isTapOnly {
+            ratio = count <= 1 ? 0.40 : (count <= 3 ? 0.32 : 0.26)
+        } else {
+            ratio = count <= 1 ? 0.38 : (count <= 4 ? 0.24 : 0.17)
+        }
+        titleLabel?.font = .systemFont(ofSize: max(9, side * ratio), weight: isTapOnly ? .bold : .heavy)
+    }
+
+    // Touch handling uses the identity of the finger (UITouch) that pressed
+    // the button. The key stays held until that same finger lifts or the touch
+    // is cancelled, even when the finger slides off the button. A finger that
+    // slides onto the button from elsewhere never presses it.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard !isEditing, activeTouch == nil, !active else { return }
+        guard let touch = touches.first else { return }
+        activeTouch = touch
+        active = true
+        refreshLook()
+        if isTapOnly {
+            onTap?(keyCode)
+        } else {
+            onDown?(keyCode)
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // Do nothing. The press continues while the owning finger moves.
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let owner = activeTouch, touches.contains(where: { $0 === owner }) else { return }
+        finish()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let owner = activeTouch, touches.contains(where: { $0 === owner }) else { return }
+        finish()
+    }
+
+    func finish() {
+        activeTouch = nil
+        guard active else { return }
+        active = false
+        refreshLook()
+        if !isTapOnly {
+            onUp?(keyCode)
+        }
+    }
+}
+
+// MARK: - Pointer mode and helpers
+
+/// How a finger on the game area controls the in-game mouse.
+/// `pad` = trackpad-style virtual cursor (relative movement + tap to click).
+/// `touch` = direct touch (the finger point is the mouse point).
+enum PointerMode: String {
+    case pad
+    case touch
+
+    static let storageKey = "pointerMode"
+
+    static func load() -> PointerMode {
+        guard let raw = UserDefaults.standard.string(forKey: storageKey),
+              let mode = PointerMode(rawValue: raw) else { return .pad }
+        return mode
+    }
+
+    func save() {
+        UserDefaults.standard.set(rawValue, forKey: PointerMode.storageKey)
+    }
+}
+
+/// Button that stays held from touch down to touch up (for the mouse button).
+final class HoldButton: UIButton {
+    var onDown: (() -> Void)?
+    var onUp: (() -> Void)?
+
+    private weak var activeTouch: UITouch?
+    private var active = false
+    private let idleColor = UIColor(white: 0.04, alpha: 0.5)
+    private let activeColor = UIColor(red: 0.48, green: 0.93, blue: 0.18, alpha: 0.62)
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard activeTouch == nil, !active, let touch = touches.first else { return }
+        activeTouch = touch
+        active = true
+        backgroundColor = activeColor
+        onDown?()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {}
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let owner = activeTouch, touches.contains(where: { $0 === owner }) else { return }
+        finish()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let owner = activeTouch, touches.contains(where: { $0 === owner }) else { return }
+        finish()
+    }
+
+    func finish() {
+        activeTouch = nil
+        guard active else { return }
+        active = false
+        backgroundColor = idleColor
+        onUp?()
+    }
+}
+
+/// Visible mouse cursor for the trackpad pointer. The hot spot is the arrow tip.
+final class PointerCursorView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isUserInteractionEnabled = false
+        contentMode = .redraw
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.55
+        layer.shadowRadius = 3
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ rect: CGRect) {
+        // Classic arrow, drawn in a 24 x 24 box and scaled to the view.
+        let s = min(bounds.width, bounds.height) / 24.0
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * s, y: y * s) }
+        let path = UIBezierPath()
+        path.move(to: p(1, 1))
+        path.addLine(to: p(1, 21))
+        path.addLine(to: p(6.2, 16.2))
+        path.addLine(to: p(9.6, 23.2))
+        path.addLine(to: p(12.6, 21.8))
+        path.addLine(to: p(9.2, 15))
+        path.addLine(to: p(15.6, 14.6))
+        path.close()
+        UIColor.white.setFill()
+        path.fill()
+        UIColor.black.setStroke()
+        path.lineWidth = max(1.5, 1.4 * s)
+        path.lineJoinStyle = .round
+        path.stroke()
+    }
+}
+
 // MARK: - Overlay
 
 /// Transparent overlay with the touch controls. Touches outside the buttons

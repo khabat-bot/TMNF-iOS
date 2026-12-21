@@ -1,10 +1,8 @@
 diff --git a/main.js b/main.js
-index 32f19c0..87f70ae 100644
+index 32f19c0..31d1e42 100644
 --- a/main.js
 +++ b/main.js
-@@ -100,6 +100,33 @@ const savedAA = params.get('aa') || localStorage.getItem('tmnf_aa') || 'auto';
- const savedTouch = (params.get('touch') || localStorage.getItem('tmnf_touch') || 'auto').trim().toLowerCase();
- const savedRelay = (params.get('relay') ?? localStorage.getItem('tmnf_relay') ?? '').trim();
+@@ -102,2 +102,29 @@ const savedRelay = (params.get('relay') ?? localStorage.getItem('tmnf_relay') ??
  
 +// Frame rate limit (30, 60, 90, 120, or uncapped). The native wrapper sets it with the 'fps' URL param.
 +let frameLimitMs = 1000 / 60;
@@ -34,20 +32,12 @@ index 32f19c0..87f70ae 100644
 +};
 +
  function parseWxH(str) {
-   const m = String(str || '').trim().match(/^(\d{3,4})\s*[x×]\s*(\d{3,4})$/i);
-   if (!m) return null;
-@@ -701,7 +728,7 @@ async function runImportWorker(payload) {
-   btnPickExe.disabled = true;
-   showError('');
+@@ -703,3 +730,3 @@ async function runImportWorker(payload) {
    setProgress(2, 'Preparing game files...', true);
 -  appendLog(`[Import] Starting ${payload.file.name}...`);
 +  appendLog(`[Import] Starting ${payload.file?.name || payload.fileName || 'setup'}...`);
  
-   const workerUrl = new URL('./src/runtime/import_worker.js', window.location.href);
-   const worker = new Worker(workerUrl, { type: 'module' });
-@@ -751,6 +778,23 @@ function importExeFile(file) {
-   runImportWorker({ type: 'import-exe', file, lzmaWasmUrl });
- }
+@@ -753,2 +780,19 @@ function importExeFile(file) {
  
 +// iOS wrapper hook: import a setup file that the native app picked and serves
 +// over HTTP with byte-range support (the worker reads it slice by slice).
@@ -67,51 +57,60 @@ index 32f19c0..87f70ae 100644
 +};
 +
  btnPickExe.addEventListener('click', () => inputExe.click());
- inputExe.addEventListener('change', () => {
-   if (inputExe.files?.[0]) importExeFile(inputExe.files[0]);
-@@ -961,6 +1005,7 @@ async function launch() {
-     let lastInsns = 0;
-     let lastFrames = 0;
+@@ -963,2 +1007,4 @@ async function launch() {
      let booting = true;
 +    let nextFrameAt = 0;
++    let rafTicks = 0;
  
-     function tick(now) {
+@@ -966,2 +1012,3 @@ async function launch() {
        requestAnimationFrame(tick);
-@@ -969,6 +1014,12 @@ async function launch() {
-       if (rafDelta >= 4 && rafDelta <= 40) {
-         vsyncMs = vsyncMs * 0.92 + rafDelta * 0.08;
++      rafTicks++;
+       const rafDelta = now - lastRafNow;
+@@ -971,2 +1018,13 @@ async function launch() {
        }
++      // Frame limit: skip this rAF tick if the next frame is not due yet.
++      // 1 ms tolerance absorbs vsync timestamp jitter (a 0.3 ms margin made
++      // 60 on a 60 Hz screen drop every other frame, and 90 on 120 Hz drop to 60).
++      // The tick only runs from requestAnimationFrame, so the display / WebView
++      // update rate is always the upper limit.
 +      if (frameLimitMs > 0) {
-+        if (now + 0.3 < nextFrameAt) return;
-+        if (nextFrameAt < now - frameLimitMs) nextFrameAt = now;
++        if (nextFrameAt === 0 || nextFrameAt < now - frameLimitMs * 2) nextFrameAt = now;
++        if (now + 1 < nextFrameAt) return;
 +        nextFrameAt += frameLimitMs;
-+        if (nextFrameAt < now) nextFrameAt = now + frameLimitMs;
++        if (nextFrameAt <= now) nextFrameAt = now + frameLimitMs;
 +      }
  
-       if (!paused && runtime && !runtime.win32.exited) {
-         try {
+@@ -1034,4 +1092,15 @@ async function launch() {
+         const fpsStr = ((frames - lastFrames) / dt).toFixed(1);
++        const rafFps = rafTicks / dt;
++        rafTicks = 0;
+         stFps.textContent = fpsStr;
+         if (stAdvFps) stAdvFps.textContent = fpsStr;
++        // Read by the native app to show the measured frame rate and the
++        // WebView screen update rate next to the FPS setting.
++        window.__tmnfPerf = {
++          fps: parseFloat(fpsStr),
++          rafFps: Math.round(rafFps * 10) / 10,
++          rafMs: Math.round(vsyncMs * 100) / 100,
++          limit: frameLimitMs > 0 ? Math.round(1000 / frameLimitMs) : 0,
++          frames: frames
++        };
+         stMips.textContent = (((insns - lastInsns) / 1e6) / dt).toFixed(1);
 diff --git a/src/runtime/import_worker.js b/src/runtime/import_worker.js
 index 6f6778b..1621305 100644
 --- a/src/runtime/import_worker.js
 +++ b/src/runtime/import_worker.js
-@@ -11,26 +11,49 @@ self.onmessage = async (ev) => {
-   const msg = ev.data || {};
-   try {
+@@ -13,3 +13,3 @@ self.onmessage = async (ev) => {
      if (msg.type === 'import-exe') {
 -      await handleImportExe(msg.file, msg.lzmaWasmUrl);
 +      await handleImportExe(msg.file, msg.lzmaWasmUrl, msg.fileUrl, msg.fileName, msg.fileSize);
      }
-   } catch (err) {
-     self.postMessage({ type: 'error', message: err?.message || String(err) });
-   }
- };
+@@ -20,3 +20,3 @@ self.onmessage = async (ev) => {
  
 -async function handleImportExe(file, lzmaWasmUrl) {
 +async function handleImportExe(file, lzmaWasmUrl, fileUrl, fileName, fileSize) {
    self.postMessage({ type: 'progress', pct: 2, text: 'Reading installer...' });
-   const lzmaResp = await fetch(lzmaWasmUrl);
-   if (!lzmaResp.ok) throw new Error(`Failed to fetch lzma_dec.wasm (HTTP ${lzmaResp.status})`);
-   const lzmaBytes = await lzmaResp.arrayBuffer();
+@@ -26,9 +26,32 @@ async function handleImportExe(file, lzmaWasmUrl) {
  
 -  const reader = {
 -    size: file.size,
@@ -151,24 +150,16 @@ index 6f6778b..1621305 100644
 +    };
 +  }
  
-   const installer = await openInnoSetupInstaller(reader, lzmaBytes);
-   self.postMessage({
-@@ -106,7 +129,7 @@ async function handleImportExe(file, lzmaWasmUrl) {
-   const manifest = buildManifestFromFileList(installedList);
-   const meta = {
+@@ -108,3 +131,3 @@ async function handleImportExe(file, lzmaWasmUrl) {
      version: 1,
 -    sourceName: file.name,
 +    sourceName,
      installedAt: new Date().toISOString(),
-     fileCount: installedList.length,
-     totalBytes: installedList.reduce((a, f) => a + f.size, 0),
 diff --git a/src/runtime/input_bridge.js b/src/runtime/input_bridge.js
-index 4a3c635..ae4c4ec 100644
+index 4a3c635..4ad3c31 100644
 --- a/src/runtime/input_bridge.js
 +++ b/src/runtime/input_bridge.js
-@@ -99,21 +99,53 @@ export function attachInputBridge(canvas, runtime) {
-   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
- 
+@@ -101,6 +101,11 @@ export function attachInputBridge(canvas, runtime) {
    // Direct touch -> mouse mapping on canvas so tapping TrackMania menus works immediately on iPhone/iPad
 -  const toTouchCoords = (touch) => {
 +  const toTouchCoords = (clientX, clientY) => {
@@ -183,7 +174,7 @@ index 4a3c635..ae4c4ec 100644
 +    const x = Math.max(0, Math.min(canvas.width - 1, Math.round((clientX - left) * (canvas.width / Math.max(1, boxW)))));
 +    const y = Math.max(0, Math.min(canvas.height - 1, Math.round((clientY - top) * (canvas.height / Math.max(1, boxH)))));
      return { x, y, lParam: ((y & 0xFFFF) << 16) | (x & 0xFFFF) };
-   };
+@@ -108,2 +113,25 @@ export function attachInputBridge(canvas, runtime) {
    let activeCanvasTouchId = null;
 +  let canvasPressDown = false;
 +  let lastTouchClientX = null;
@@ -209,7 +200,7 @@ index 4a3c635..ae4c4ec 100644
 +    lastTouchClientY = null;
 +  };
  
-   canvas.addEventListener('touchstart', (e) => {
+@@ -111,7 +139,11 @@ export function attachInputBridge(canvas, runtime) {
      if (runtime.openal) runtime.openal.unlock();
 -    if (activeCanvasTouchId !== null || e.changedTouches.length === 0) return;
 +    // Never scroll, zoom, or let the browser synthesize mouse events from touches.
@@ -224,22 +215,14 @@ index 4a3c635..ae4c4ec 100644
 +    const { x, y, lParam } = toTouchCoords(t.clientX, t.clientY);
 +    canvasPressDown = true;
      if (runtime.win32) {
-       runtime.win32.cursorX = x;
-       runtime.win32.cursorY = y;
-@@ -137,7 +169,9 @@ export function attachInputBridge(canvas, runtime) {
-       const t = e.changedTouches[i];
-       if (t.identifier !== activeCanvasTouchId) continue;
+@@ -139,3 +171,5 @@ export function attachInputBridge(canvas, runtime) {
        e.preventDefault();
 -      const { x, y, lParam } = toTouchCoords(t);
 +      lastTouchClientX = t.clientX;
 +      lastTouchClientY = t.clientY;
 +      const { x, y, lParam } = toTouchCoords(t.clientX, t.clientY);
        if (runtime.win32) { runtime.win32.cursorX = x; runtime.win32.cursorY = y; }
-       if (runtime.dinput) {
-         if (lastX !== null) {
-@@ -152,25 +186,29 @@ export function attachInputBridge(canvas, runtime) {
-   }, { passive: false });
- 
+@@ -154,3 +188,8 @@ export function attachInputBridge(canvas, runtime) {
    const endCanvasTouch = (e) => {
 -    if (activeCanvasTouchId === null) return;
 +    if (activeCanvasTouchId === null && !canvasPressDown) return;
@@ -249,7 +232,7 @@ index 4a3c635..ae4c4ec 100644
 +      return;
 +    }
      for (let i = 0; i < e.changedTouches.length; i++) {
-       const t = e.changedTouches[i];
+@@ -158,13 +197,9 @@ export function attachInputBridge(canvas, runtime) {
        if (t.identifier !== activeCanvasTouchId) continue;
 -      activeCanvasTouchId = null;
        e.preventDefault();
@@ -269,28 +252,115 @@ index 4a3c635..ae4c4ec 100644
 +    if (!e.touches || e.touches.length === 0) {
 +      endCanvasPress(null, null, e.timeStamp);
      }
-   };
-   canvas.addEventListener('touchend', endCanvasTouch, { passive: false });
+@@ -173,2 +208,99 @@ export function attachInputBridge(canvas, runtime) {
    canvas.addEventListener('touchcancel', endCanvasTouch, { passive: false });
 +  // Backup listeners: end the press even if the end event does not reach the canvas.
 +  window.addEventListener('touchend', endCanvasTouch, { passive: false, capture: true });
 +  window.addEventListener('touchcancel', endCanvasTouch, { passive: false, capture: true });
++
++  // Trackpad-style virtual pointer (iOS native overlay): finger drags move the
++  // cursor by a relative delta (same scaling as a desktop mouse), and clicks
++  // press/release the left mouse button at the cursor position.
++  const pointerState = { x: 0, y: 0, down: false, ready: false };
++  const pointerBox = () => {
++    const rect = canvas.getBoundingClientRect();
++    return {
++      left: rect.left + canvas.clientLeft,
++      top: rect.top + canvas.clientTop,
++      w: Math.max(1, canvas.clientWidth || rect.width || 1),
++      h: Math.max(1, canvas.clientHeight || rect.height || 1),
++    };
++  };
++  const pointerToCanvas = () => {
++    const box = pointerBox();
++    const x = Math.max(0, Math.min(canvas.width - 1, Math.round(pointerState.x * (canvas.width / box.w))));
++    const y = Math.max(0, Math.min(canvas.height - 1, Math.round(pointerState.y * (canvas.height / box.h))));
++    return { x, y, lParam: ((y & 0xFFFF) << 16) | (x & 0xFFFF) };
++  };
++  const pointerEnsure = () => {
++    const box = pointerBox();
++    if (!pointerState.ready || pointerState.x < 0 || pointerState.y < 0 || pointerState.x >= box.w || pointerState.y >= box.h) {
++      pointerState.x = Math.floor(box.w / 2);
++      pointerState.y = Math.floor(box.h / 2);
++      pointerState.ready = true;
++    }
++  };
++  const pointerEmitMove = () => {
++    const p = pointerToCanvas();
++    if (runtime.win32) { runtime.win32.cursorX = p.x; runtime.win32.cursorY = p.y; }
++    if (runtime.dinput && lastX !== null) {
++      runtime.dinput.pushMouseAxis(0, p.x - lastX);
++      runtime.dinput.pushMouseAxis(4, p.y - lastY);
++    }
++    lastX = p.x; lastY = p.y;
++    pushMsg(0x0200, pointerState.down ? 1 : 0, p.lParam); // WM_MOUSEMOVE
++  };
++  const pointerDown = (ts) => {
++    if (pointerState.down) return;
++    pointerEnsure();
++    const p = pointerToCanvas();
++    if (runtime.openal) runtime.openal.unlock();
++    pointerState.down = true;
++    if (runtime.win32) {
++      runtime.win32.cursorX = p.x;
++      runtime.win32.cursorY = p.y;
++      runtime.win32.keyState[0x01] = 1; // VK_LBUTTON
++    }
++    if (runtime.dinput) {
++      if (lastX !== null) {
++        runtime.dinput.pushMouseAxis(0, p.x - lastX, ts);
++        runtime.dinput.pushMouseAxis(4, p.y - lastY, ts);
++      }
++      lastX = p.x; lastY = p.y;
++      runtime.dinput.pushMouseButton(0, true, ts);
++    }
++    pushMsg(0x0200, 1, p.lParam); // WM_MOUSEMOVE
++    pushMsg(0x0201, 1, p.lParam); // WM_LBUTTONDOWN
++  };
++  const pointerUp = (ts) => {
++    if (!pointerState.down) return;
++    pointerState.down = false;
++    const p = pointerToCanvas();
++    if (runtime.win32) { runtime.win32.cursorX = p.x; runtime.win32.cursorY = p.y; runtime.win32.keyState[0x01] = 0; }
++    if (runtime.dinput) runtime.dinput.pushMouseButton(0, false, ts);
++    pushMsg(0x0202, 0, p.lParam); // WM_LBUTTONUP
++  };
++  window.__tmnfPointer = {
++    // Place the cursor from native view coordinates (CSS pixels in the viewport).
++    setPos: function (clientX, clientY) {
++      const box = pointerBox();
++      pointerState.x = Math.max(0, Math.min(box.w - 1, clientX - box.left));
++      pointerState.y = Math.max(0, Math.min(box.h - 1, clientY - box.top));
++      pointerState.ready = true;
++      pointerEmitMove();
++    },
++    // Move by a delta in CSS pixels, the same way a desktop mouse moves the cursor.
++    move: function (dx, dy) {
++      pointerEnsure();
++      const box = pointerBox();
++      pointerState.x = Math.max(0, Math.min(box.w - 1, pointerState.x + dx));
++      pointerState.y = Math.max(0, Math.min(box.h - 1, pointerState.y + dy));
++      pointerEmitMove();
++    },
++    down: function () { pointerDown(performance.now()); },
++    up: function () { pointerUp(performance.now()); },
++    click: function () {
++      pointerDown(performance.now());
++      pointerUp(performance.now());
++    },
++    release: function () { pointerUp(performance.now()); },
++    isDown: function () { return pointerState.down; }
++  };
  
-   // Virtual key emitter for mobile touch joystick & action buttons (shares exact DirectInput8 + Win32 path)
-   const virtualDown = new Set();
-@@ -238,12 +276,14 @@ export function attachInputBridge(canvas, runtime) {
- 
-   // Prevent stuck keys on tab switch / focus loss
+@@ -240,4 +372,6 @@ export function attachInputBridge(canvas, runtime) {
    const releaseAll = () => {
 +    for (const code of Array.from(virtualDown)) setVirtualKey(code, false);
      virtualDown.clear();
 -    activeCanvasTouchId = null;
 +    endCanvasPress(null, null, performance.now());
++    pointerUp(performance.now());
      runtime.dinput?.releaseAllKeys();
-     if (runtime.win32?.keyState) runtime.win32.keyState.fill(0);
-   };
+@@ -246,2 +380,3 @@ export function attachInputBridge(canvas, runtime) {
    window.addEventListener('blur', releaseAll);
 +  window.addEventListener('pagehide', releaseAll);
    document.addEventListener('visibilitychange', () => {
-     if (document.hidden) releaseAll();
-   });

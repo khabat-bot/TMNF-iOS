@@ -19,22 +19,33 @@ multiplayer needs the desktop relay binary and is not supported here.
     with HTTP byte ranges.
   - `TouchControlsView.swift` - transparent touch overlay: steer left/right,
     GAS, BRAKE, menu keys (arrows, Enter, Esc), plus "Setup file",
-    "Hide keys" / "Show keys", "FPS" and "Edit" buttons. Every button can be
-    moved, resized, made more transparent, added and deleted in edit mode.
-    The layout is saved in `UserDefaults` (`tmnfControlButtonsV1`).
+    "Hide keys" / "Show keys", "FPS", "Pointer: Pad / Touch" and "Edit"
+    buttons. Every button can be moved, resized, made more transparent, added
+    and deleted in edit mode. The layout is saved in `UserDefaults`
+    (`tmnfControlButtonsV1`). A button holds its key from touch down to touch
+    up for the same finger (`UITouch`), even when the finger slides off it.
+    Pointer mode is saved in `UserDefaults` (`pointerMode`).
+  - `PromotionSupport.swift` - turns off WebKit's "Prefer Page Rendering
+    Updates near 60fps" preference (private API, checked at runtime) so the
+    page loop can run above 60 Hz on ProMotion iPhones.
   - `KeyBridge.swift` - JS injected at document start. It sends real
     `KeyboardEvent`s into the page so the port's own input bridge
     (`src/runtime/input_bridge.js`) handles them. Any key code can be sent
     (for example `F2`, `KeyG`, `Digit5`).
 - `patches/web-ios-hooks.patch` - the only change to the upstream port:
   - `main.js` exposes `window.__tmnfNativeImport()`.
-  - `main.js` adds the frame rate limit (`30`, `60`, `90`, `120`, uncapped)
-    and `window.__tmnfSetFpsLimit()`.
+  - `main.js` adds the frame rate limit (`30`, `60`, `90`, `120`, uncapped),
+    `window.__tmnfSetFpsLimit()` and `window.__tmnfPerf` (measured game FPS
+    and requestAnimationFrame rate, shown on the FPS pill and in its alert).
+    The limit only skips `requestAnimationFrame` ticks, so the display and
+    WebView update rate is always the ceiling.
   - `import_worker.js` can read the setup file from a URL with byte ranges
     (used by the native picker). The normal file input path is unchanged.
   - `input_bridge.js` maps canvas touches to the in-game mouse pointer from
     the canvas content box, and always ends the press on touch end, touch
-    cancel, page hide and focus loss.
+    cancel, page hide and focus loss. It also adds
+    `window.__tmnfPointer` (`setPos`, `move`, `down`, `up`, `click`,
+    `release`) for the native trackpad pointer.
 - `scripts/sync_web.sh` - builds `Web/` from upstream `rstreefland/tmnf-wasm`
   (`npm run build:pages`) and applies the patch. `Web/` is generated output and
   is not committed. The script runs before local Xcode builds and in CI.
@@ -56,16 +67,32 @@ multiplayer needs the desktop relay binary and is not supported here.
    The Menu arrow keys are taps (90 ms down-up); steer, GAS and BRAKE are
    held while the finger is down.
 4. Pointer (mouse in the game menus): the WKWebView scroll view does not
-   scroll or delay touches. Touches that miss the buttons reach the page's
-   own canvas touch handler, which maps the touch point to the canvas pixel
-   and sends a left-button press at that point. Touch end, touch cancel,
-   blur and page hide always send the button release.
+   scroll or delay touches.
+   - "Pointer: Pad" (default): the game area works like a laptop trackpad.
+     Drag a finger to move a visible arrow cursor by a relative delta (the
+     same pixel speed as a desktop mouse). Tap the game area to send a left
+     click at the cursor, or use the round "Click" button: press and hold
+     it to keep the mouse button down while you move the cursor, then
+     release it (mouse drag). The cursor hides 1.2 s after the last touch.
+   - "Pointer: Touch": touches that miss the buttons reach the page's own
+     canvas touch handler, which maps the touch point to the canvas pixel
+     and sends a left-button press at that point.
+   Touch end, touch cancel, blur and page hide always send the button release.
 5. Edit mode ("Edit" pill): drag a button to move it, pinch it or use the
    sliders to change size and opacity, switch "Tap" on or off, delete the
    selected button, or press "+ Add key" and type a key name (for example
    `F2`, `G`, `5`, `Enter`, `Space`). The layout is saved on the device.
 6. Frame rate ("FPS" pill): choose 30, 60 (default), 90, 120 or Uncapped.
-   The choice is saved. 90 / 120 need a ProMotion screen to show more frames.
+   The choice is saved. The pill shows the limit and the measured game FPS
+   (for example `FPS: 120 · 118`), and the alert shows the measured FPS and
+   the WebView screen update rate.
+   - The limiter skips `requestAnimationFrame` ticks, so it can never go
+     above the WebView rAF rate. 90 / 120 / uncapped show 60 on a 60 Hz
+     screen, and also on a ProMotion phone if the WebView rAF stays at
+     60 Hz (Low Power Mode, or WebKit ignoring the preference).
+   - `PromotionSupport.swift` turns off WebKit's near-60fps preference. It
+     uses private WebKit selectors that are checked at runtime; this is not
+     App Store safe, but fine for sideloading.
 7. Setup exe:
    - The page's own "Choose Setup File" button (Files app) is still there.
      iOS may grey out `.exe` files there, because of `accept=".exe"`.
