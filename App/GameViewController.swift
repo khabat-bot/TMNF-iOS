@@ -16,6 +16,10 @@ final class GameViewController: UIViewController {
     private var pressedKeys: Set<String> = []
     /// Frame rate limit: 30, 60, 90, 120, or 0 for uncapped. Default 60.
     private var fpsLimit: Int = 60
+    /// Measured values reported by the page (frames presented per second and
+    /// the WebView requestAnimationFrame rate).
+    private var measuredFps: Double = 0
+    private var measuredRafHz: Double = 0
 
     private var exeURL: URL?
     private var exeScopeActive = false
@@ -53,6 +57,8 @@ final class GameViewController: UIViewController {
         userContent.addUserScript(WKUserScript(source: KeyBridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
 
         let config = WKWebViewConfiguration()
+        // Let requestAnimationFrame run above 60 Hz on ProMotion phones.
+        PromotionSupport.enableHighRefreshRate(on: config.preferences)
         config.websiteDataStore = .default()
         config.userContentController = userContent
         config.allowsInlineMediaPlayback = true
@@ -94,8 +100,28 @@ final class GameViewController: UIViewController {
             if editing {
                 self.manualShow = true
                 self.keysVisible = true
+                self.pointerRelease()
             }
             self.updateControlsVisibility()
+        }
+        overlay.onPointerSetPos = { [weak self] point in
+            guard let self = self else { return }
+            let js = String(format: "window.__tmnfPointer && window.__tmnfPointer.setPos(%.1f, %.1f);", point.x, point.y)
+            self.evaluateTouch(js)
+        }
+        overlay.onPointerMove = { [weak self] delta in
+            guard let self = self else { return }
+            let js = String(format: "window.__tmnfPointer && window.__tmnfPointer.move(%.2f, %.2f);", delta.x, delta.y)
+            self.evaluateTouch(js)
+        }
+        overlay.onPointerDown = { [weak self] in
+            self?.evaluateTouch("window.__tmnfPointer && window.__tmnfPointer.down();")
+        }
+        overlay.onPointerUp = { [weak self] in
+            self?.evaluateTouch("window.__tmnfPointer && window.__tmnfPointer.up();")
+        }
+        overlay.onPointerClick = { [weak self] in
+            self?.evaluateTouch("window.__tmnfPointer && window.__tmnfPointer.click();")
         }
         self.overlay = overlay
         overlay.setFpsTitle(fpsTitle())
@@ -170,6 +196,7 @@ final class GameViewController: UIViewController {
     }
 
     private func pollGameState() {
+        pollPerf()
         webView.evaluateJavaScript("(function(){var o=document.getElementById('overlay');return (o && o.classList.contains('hidden'))?1:0;})()") { [weak self] value, _ in
             guard let self = self else { return }
             let started = (value as? NSNumber)?.intValue == 1
@@ -237,17 +264,54 @@ final class GameViewController: UIViewController {
 
     @objc private func appWillResignActive() {
         releaseAllKeys()
+        pointerRelease()
         evaluateTouch("window.__tmnfTouch && window.__tmnfTouch.releaseAll();")
+    }
+
+    private func pointerRelease() {
+        overlay?.cancelPointerPress()
+        evaluateTouch("window.__tmnfPointer && window.__tmnfPointer.release();")
     }
 
     // MARK: - Frame rate limit
 
     private func fpsTitle() -> String {
-        return fpsLimit > 0 ? "FPS: \(fpsLimit)" : "FPS: Max"
+        let base = fpsLimit > 0 ? "FPS: \(fpsLimit)" : "FPS: Max"
+        if measuredFps > 0 {
+            return "\(base) · \(Int(measuredFps.rounded()))"
+        }
+        return base
+    }
+
+    private func pollPerf() {
+        let js = "(function(){try{return JSON.stringify(window.__tmnfPerf || null);}catch(e){return '';}})()"
+        webView.evaluateJavaScript(js) { [weak self] value, _ in
+            guard let self = self, let text = value as? String, !text.isEmpty,
+                  let data = text.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            let fps = (obj["fps"] as? NSNumber)?.doubleValue ?? 0
+            let raf = (obj["rafFps"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredFps = fps
+            self.measuredRafHz = raf
+            self.overlay?.setFpsTitle(self.fpsTitle())
+        }
+    }
+
+    private func measuredSummary() -> String {
+        if measuredFps <= 0 {
+            return "Measured now: no data yet. 60 is the default."
+        }
+        var text = String(format: "Measured now: %.1f fps.", measuredFps)
+        if measuredRafHz > 0 {
+            text += String(format: " Screen update rate in the web view: %.0f Hz.", measuredRafHz)
+        }
+        text += " 60 is the default."
+        return text
     }
 
     private func pickFpsLimit() {
-        let alert = UIAlertController(title: "Frame rate limit", message: "60 is the default.", preferredStyle: .alert)
+        pollPerf()
+        let alert = UIAlertController(title: "Frame rate limit", message: measuredSummary(), preferredStyle: .alert)
         let options: [(String, Int)] = [("30", 30), ("60", 60), ("90", 90), ("120", 120), ("Uncapped", 0)]
         for (label, value) in options {
             let mark = value == fpsLimit ? "  ✓" : ""
