@@ -8,5 +8,6 @@ xcuserdata/
 TMNF.xcodeproj/
 App/Info.plist
 Web/
+RelayBuild/
 *.exe
 *.dll

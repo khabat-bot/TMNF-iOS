@@ -9,6 +9,8 @@ final class GameViewController: UIViewController {
     private var overlay: TouchControlsView!
     private var pollTimer: Timer?
     private var serverPort: Int = 0
+    /// In-app online relay on 127.0.0.1 (for multiplayer, no computer helper).
+    private let relay = RelayServer()
 
     private var gameStarted = false
     private var keysVisible = true
@@ -127,6 +129,9 @@ final class GameViewController: UIViewController {
         overlay.setFpsTitle(fpsTitle())
         view.addSubview(overlay)
 
+        // Start the in-app relay before loading the page, so its URL can be
+        // passed in the `relay` parameter and online play works at once.
+        relay.start()
         loadGamePage()
         updateControlsVisibility()
 
@@ -143,6 +148,7 @@ final class GameViewController: UIViewController {
 
     deinit {
         pollTimer?.invalidate()
+        relay.stop()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -176,10 +182,16 @@ final class GameViewController: UIViewController {
         comps.path = "/"
         // "off" hides the page's own touch overlay; the native overlay replaces it.
         let fpsValue = fpsLimit > 0 ? String(fpsLimit) : "uncapped"
-        comps.queryItems = [
+        var queryItems = [
             URLQueryItem(name: "touch", value: "off"),
             URLQueryItem(name: "fps", value: fpsValue)
         ]
+        // The page reads `relay` on startup and uses it for online play, so
+        // the user does not need to set up a relay by hand.
+        if let relayURL = relay.url {
+            queryItems.append(URLQueryItem(name: "relay", value: relayURL))
+        }
+        comps.queryItems = queryItems
         guard let url = comps.url else { return }
         webView.load(URLRequest(url: url))
     }
@@ -360,6 +372,7 @@ final class GameViewController: UIViewController {
 
     @objc private func appDidBecomeActive() {
         server.ensureRunning()
+        relay.start()
         evaluateTouch("window.__tmnfTouch && window.__tmnfTouch.releaseAll();")
     }
 

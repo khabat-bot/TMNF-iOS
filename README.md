@@ -4,8 +4,11 @@ A small Swift/UIKit app that wraps the browser WASM port of TrackMania Nations
 Forever ([rstreefland/tmnf-wasm](https://github.com/rstreefland/tmnf-wasm)) in a
 `WKWebView` and adds native touch controls.
 
-Offline play only: solo campaign, time attack, track editor and replays. Online
-multiplayer needs the desktop relay binary and is not supported here.
+Offline play: solo campaign, time attack, track editor and replays. Online
+multiplayer also works, fully on the phone: the app runs the upstream online
+relay inside the app on 127.0.0.1 and passes its URL to the page. No computer
+helper is needed. The relay needs internet access to the Nadeo/TMNF master
+servers and game servers.
 
 ## What is in this repo
 
@@ -34,6 +37,25 @@ multiplayer needs the desktop relay binary and is not supported here.
   - `PromotionSupport.swift` - turns off WebKit's "Prefer Page Rendering
     Updates near 60fps" preference (private API, checked at runtime) so the
     page loop can run above 60 Hz on ProMotion iPhones.
+  - `RelayServer.swift` - starts and stops the in-app online relay. It binds
+    127.0.0.1 port 8090, or a free loopback port if 8090 is busy, and reports
+    the real port. The page URL gets it as the `relay` parameter
+    (`http://127.0.0.1:<port>`), so the page sets up online play itself.
+  - `TMNF-Bridging-Header.h` - imports the relay C header into Swift.
+- `Relay/`
+  - `tmnf_relay_ios.c` / `.h` - small wrapper that compiles the unmodified
+    upstream `src/relay/tmnf_relay.c` (its `main` renamed) and gives the app
+    `tmnf_relay_start()` / `tmnf_relay_stop()`. The listener is loopback only,
+    runs its accept loop on a background thread, tries the preferred port and
+    falls back to a free loopback port, and stops cleanly.
+  - `relay_host_test.c` - host-only smoke test binary used by CI (not part of
+    the app).
+- `scripts/build_relay.sh` - fetches upstream `tmnf-wasm` and mbedTLS 2.28.9
+  (with legacy TLS 1.0 for the 2008 Nadeo master servers), compiles both for
+  iOS, and writes `RelayBuild/iphoneos/libtmnfrelay.a` (arm64) and
+  `RelayBuild/iphonesimulator/libtmnfrelay.a` (arm64 + x86_64). `RelayBuild/`
+  is generated output and is not committed. `--host-test` builds a host
+  binary for a local health check.
   - `KeyBridge.swift` - JS injected at document start. It sends real
     `KeyboardEvent`s into the page so the port's own input bridge
     (`src/runtime/input_bridge.js`) handles them. Any key code can be sent
@@ -111,13 +133,30 @@ multiplayer needs the desktop relay binary and is not supported here.
      Drive, which downloads on read).
    - External links (for example the installer download link on the setup
      screen) open in Safari.
+8. Online multiplayer (in-app relay):
+   - On start the app runs the upstream relay (`tmnf_relay.c` + mbedTLS 2.28)
+     in a background thread, on 127.0.0.1 port 8090 (or a free loopback port
+     if 8090 is busy).
+   - The app loads the page with `?relay=http://127.0.0.1:<port>`. The page
+     reads `relay` on startup and fills the relay field in "Set up online
+     gameplay" with it. The status shows "Online (Saved)".
+   - On "Play TrackMania" the page starts the game in online mode. Its
+     network bridge (`src/runtime/net_bridge.js`) uses the relay for
+     `/api/net-ws`, `/api/dns`, `/api/local-ip` and `/api/http-proxy`.
+   - The relay connects to the Nadeo master servers (legacy TLS 1.0), the
+     account services and the game servers directly from the phone over the
+     internet. If the user types a different relay URL in the setup panel,
+     that saved URL is used for the next launch without the param, see below.
+   - The relay starts with the screen and stops in `deinit` and on app
+     return, `relay.start()` restarts it if needed. The UI is never blocked.
 
 ## Build and run
 
 Needs macOS with Xcode 15+, XcodeGen (`brew install xcodegen`), git and node.
 
 ```bash
-bash scripts/sync_web.sh   # builds Web/ from upstream and applies the patch
+bash scripts/sync_web.sh    # builds Web/ from upstream and applies the patch
+bash scripts/build_relay.sh # builds RelayBuild/*/libtmnfrelay.a (needs macOS + Xcode)
 xcodegen generate
 open TMNF.xcodeproj
 # choose the TMNF scheme and an iOS Simulator or a device, then Run
@@ -127,13 +166,17 @@ Command line:
 
 ```bash
 bash scripts/sync_web.sh
+bash scripts/build_relay.sh
 xcodegen generate
 xcodebuild -project TMNF.xcodeproj -scheme TMNF -configuration Debug \
   -destination 'platform=iOS Simulator,name=iPhone 16' build
 ```
 
 GitHub Actions builds an unsigned IPA on push to `main` or by hand
-(Actions -> "Build unsigned IPA" -> Artifacts -> `TMNF-unsigned-ipa`).
+(Actions -> "Build unsigned IPA" -> Artifacts -> `TMNF-unsigned-ipa`). The
+workflow also builds the relay libraries, runs a relay smoke test on the
+runner host (health check and CORS/PNA headers), and passes the relay URL to
+the app through the page.
 Sideload it with Sideloadly, AltStore, etc. The workflow downloads upstream
 `rstreefland/tmnf-wasm` and builds `Web/` during the run; no game files are
 stored in this repo.

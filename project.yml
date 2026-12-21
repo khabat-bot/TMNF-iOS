@@ -41,3 +41,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.khabat.tmnf
         TARGETED_DEVICE_FAMILY: "1,2"
+        # In-app online relay: C header for Swift (Relay/) and the static
+        # library built by scripts/build_relay.sh (mbedTLS 2.28 + tmnf_relay.c).
+        SWIFT_OBJC_BRIDGING_HEADER: App/TMNF-Bridging-Header.h
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Relay"
+        OTHER_LDFLAGS: "$(inherited) -ltmnfrelay"
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/RelayBuild/iphoneos"
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/RelayBuild/iphonesimulator"

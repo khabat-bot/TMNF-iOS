@@ -14,6 +14,25 @@ jobs:
       - name: Prepare Web/ (upstream port + iOS patch)
         run: bash scripts/sync_web.sh
 
+      - name: Build in-app relay (mbedTLS 2.28.9 + tmnf_relay.c)
+        run: bash scripts/build_relay.sh
+
+      - name: Smoke test relay on the host
+        run: |
+          set -euo pipefail
+          BIN="$(TMNF_RELAY_WORK="$PWD/build/relay-host" bash scripts/build_relay.sh --host-test | tail -1)"
+          "$BIN" > build/relay_port.txt 2> build/relay_err.txt &
+          RELAY_PID=$!
+          trap 'kill "$RELAY_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do [ -s build/relay_port.txt ] && break; sleep 0.1; done
+          PORT="$(cat build/relay_port.txt)"
+          test -n "$PORT"
+          echo "Relay port: $PORT"
+          curl -fsS "http://127.0.0.1:$PORT/health"
+          echo
+          curl -fsS -o /dev/null -X OPTIONS -D - "http://127.0.0.1:$PORT/api/net-ws" | grep -qi "access-control-allow-private-network: true"
+          kill "$RELAY_PID" 2>/dev/null || true
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -40,6 +59,8 @@ jobs:
           set -euo pipefail
           APP=build/Build/Products/Release-iphoneos/TMNF.app
           test -x "$APP/TMNF"
+          test -f RelayBuild/iphoneos/libtmnfrelay.a
+          test -f RelayBuild/iphonesimulator/libtmnfrelay.a
           test -f "$APP/Web/index.html"
           test -f "$APP/Web/main.js"
           test -f "$APP/Web/wasm/x86_core.wasm"
