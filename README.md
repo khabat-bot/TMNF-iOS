@@ -24,7 +24,7 @@ servers and game servers.
     GAS, BRAKE, menu keys (arrows, Enter, Esc), plus "Setup file",
     "Hide keys" / "Show keys", "FPS", "Pointer: Pad / Touch" and "Edit"
     buttons. The "Setup file", "Hide keys" / "Show keys", "FPS",
-    "Pointer: Pad / Touch", "Edit" and "Steam" buttons live in one floating menu bar.
+    "Pointer: Pad / Touch", "Edit", "Steam" and "Type" buttons live in one floating menu bar.
     Drag the bar anywhere on the screen, or tap "▾" to collapse it to a small
     "☰" handle; tap the handle to open it again. The bar position
     (`menuBarCx`, `menuBarCy`) and the collapsed state (`menuBarCollapsed`) are
@@ -57,6 +57,18 @@ servers and game servers.
   - `SteamCredentialStore.swift` - keeps the optional saved password in the
     iOS Keychain only (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`). The
     password is never written to files, `UserDefaults` or logs.
+  - `TypePanelView.swift` - native text input for the game's own text boxes
+    (Nadeo account name, password, chat), opened from the "Type" pill. It
+    has a text field with the iPhone keyboard, and Paste, Tab, Enter, ⌫,
+    Done and × buttons. The text is sent to the page with
+    `window.__tmnfType` as real key events, so the game gets
+    `WM_KEYDOWN` / `WM_CHAR` / `WM_KEYUP` and DirectInput keys like from a
+    desktop keyboard. Selecting text and moving the caret works through keys
+    (arrows and Backspace). The panel sits at the top by default and can be
+    dragged; its position is saved (`typePanelCx`, `typePanelCy`). The
+    keyboard closes on Done, ×, a tap outside the field, after 60 s with no
+    typing, or when the game leaves its screen; the panel also closes when
+    the game stops and when the Steam panel opens.
   - `SwiftSteam/` - Steam sign-in and CM connection code from Madeira (see
     "License and third-party code" below): `Auth/`, `Core/`, `Helpers/`,
     `Proto/`, `SteamSignIn.swift`.
@@ -77,7 +89,10 @@ servers and game servers.
   - `KeyBridge.swift` - JS injected at document start. It sends real
     `KeyboardEvent`s into the page so the port's own input bridge
     (`src/runtime/input_bridge.js`) handles them. Any key code can be sent
-    (for example `F2`, `KeyG`, `Digit5`).
+    (for example `F2`, `KeyG`, `Digit5`). It also adds `window.__tmnfType`
+    (`text(s)` types each character as keydown + keyup with the right
+    `code`, `key`, `keyCode` and `shiftKey`; `key(name)` sends Enter, Tab,
+    Backspace, ArrowLeft or ArrowRight), used by the Type panel.
 - `patches/web-ios-hooks.patch` - the only change to the upstream port:
   - `main.js` exposes `window.__tmnfNativeImport()`.
   - `main.js` adds the frame rate limit (`30`, `60`, `90`, `120`, uncapped),
@@ -184,6 +199,24 @@ servers and game servers.
      it never blocks the game. If Steam is unreachable or sign-in fails, the
      panel shows a short message and the game keeps running. Not signed in is
      a normal state: the game works the same.
+10. Text input ("Type" pill in the menu bar):
+   - The page gets no iPhone keyboard by itself, and the game draws its own
+     login and chat boxes. Tap "Type" to open a small native panel with a
+     text field; the iPhone keyboard opens and each character goes into the
+     game as real keyboard input.
+   - The buttons are Paste (from the clipboard, for long passwords), Tab,
+     Enter and ⌫ (Backspace). The keyboard Return key also sends Enter.
+     Text before the caret in the field is sent as arrow keys and Backspace
+     first, so the user can pick text or move the caret and the game text
+     stays in line with the field.
+   - Done closes the keyboard but keeps the panel. × closes the panel and
+     the keyboard. A tap outside the field, on the game, closes the
+     keyboard. The keyboard also closes after 60 s with no typing, when the
+     game stops or reloads, and when the app goes to the background.
+   - The panel is at the top of the screen by default, so it stays clear of
+     the login box. Drag it by its grip or background to move it; the
+     position is saved. Opening Steam closes the Type panel and the other
+     way round, so only one floating panel is on the screen.
 
 ## License and third-party code
 

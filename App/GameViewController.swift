@@ -14,6 +14,8 @@ final class GameViewController: UIViewController {
     /// Optional Steam "playing TMNF" presence (SwiftSteam from Madeira).
     private let steam = SteamPresenceController()
     private var steamPanel: SteamPanelView!
+    /// Native text input panel for the game's own text boxes ("Type" pill).
+    private var typePanel: TypePanelView!
 
     private var gameStarted = false
     private var keysVisible = true
@@ -129,6 +131,7 @@ final class GameViewController: UIViewController {
             self?.evaluateTouch("window.__tmnfPointer && window.__tmnfPointer.click();")
         }
         overlay.onToggleSteam = { [weak self] in self?.toggleSteamPanel() }
+        overlay.onToggleType = { [weak self] in self?.toggleTypePanel() }
         self.overlay = overlay
         overlay.setFpsTitle(fpsTitle())
         view.addSubview(overlay)
@@ -141,6 +144,27 @@ final class GameViewController: UIViewController {
         panel.isHidden = true
         steamPanel = panel
         view.addSubview(panel)
+
+        let typer = TypePanelView(frame: .zero)
+        typer.isHidden = true
+        typer.onClose = { [weak self] in self?.closeTypePanel() }
+        typer.onTypeText = { [weak self] text in
+            guard let self = self, let literal = Self.jsStringLiteral(text) else { return }
+            self.evaluateTouch("window.__tmnfType && window.__tmnfType.text(\(literal));")
+        }
+        typer.onSpecialKey = { [weak self] key in
+            guard ["Enter", "Tab", "Backspace", "ArrowLeft", "ArrowRight"].contains(key) else { return }
+            self?.evaluateTouch("window.__tmnfType && window.__tmnfType.key('\(key)');")
+        }
+        typePanel = typer
+        view.addSubview(typer)
+
+        // A tap outside the Type panel closes the iPhone keyboard.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleOutsideTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delegate = self
+        view.addGestureRecognizer(tap)
 
         // Start the in-app relay before loading the page, so its URL can be
         // passed in the `relay` parameter and online play works at once.
@@ -170,6 +194,7 @@ final class GameViewController: UIViewController {
         webView?.frame = view.bounds
         overlay?.frame = view.bounds
         layoutSteamPanel()
+        typePanel?.place(in: view.bounds, safeInsets: view.safeAreaInsets)
     }
 
     private func layoutSteamPanel() {
@@ -187,6 +212,7 @@ final class GameViewController: UIViewController {
     private func toggleSteamPanel() {
         guard let panel = steamPanel else { return }
         if panel.isHidden {
+            closeTypePanel()
             layoutSteamPanel()
             panel.prepareToShow()
             panel.isHidden = false
@@ -194,6 +220,42 @@ final class GameViewController: UIViewController {
             panel.isHidden = true
             view.endEditing(true)
         }
+    }
+
+    /// Opens or closes the Type panel. Opening it shows the iPhone keyboard.
+    private func toggleTypePanel() {
+        guard let panel = typePanel else { return }
+        if panel.isHidden {
+            // Only one floating panel at a time keeps the game clear.
+            steamPanel?.isHidden = true
+            view.endEditing(true)
+            panel.place(in: view.bounds, safeInsets: view.safeAreaInsets)
+            panel.open()
+            panel.isHidden = false
+            panel.focusField()
+        } else {
+            closeTypePanel()
+        }
+    }
+
+    private func closeTypePanel() {
+        guard let panel = typePanel else { return }
+        panel.close()
+        panel.isHidden = true
+        view.endEditing(true)
+    }
+
+    /// JSON string literal for JavaScript (handles quotes, backslashes, unicode).
+    private static func jsStringLiteral(_ text: String) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed]) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    @objc private func handleOutsideTap(_ gesture: UITapGestureRecognizer) {
+        guard let panel = typePanel, !panel.isHidden, panel.isKeyboardVisible else { return }
+        let point = gesture.location(in: view)
+        if panel.frame.contains(point) { return }
+        panel.dismissKeyboard()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -256,6 +318,8 @@ final class GameViewController: UIViewController {
             self.updateControlsVisibility()
             // Show TMNF as "playing" on Steam while the game runs (if signed in).
             self.steam.setGameRunning(started)
+            // The game left its screen: close the Type panel and the keyboard.
+            if !started { self.closeTypePanel() }
         }
     }
 
@@ -318,6 +382,7 @@ final class GameViewController: UIViewController {
         releaseAllKeys()
         pointerRelease()
         steam.setAppActive(false)
+        typePanel?.dismissKeyboard()
         evaluateTouch("window.__tmnfTouch && window.__tmnfTouch.releaseAll();")
     }
 
@@ -496,8 +561,18 @@ extension GameViewController: WKNavigationDelegate {
         releaseAllKeys()
         gameStarted = false
         steam.setGameRunning(false)
+        closeTypePanel()
         updateControlsVisibility()
         webView.reload()
+    }
+}
+
+// MARK: - UIGestureRecognizerDelegate
+
+extension GameViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // The outside-tap recognizer only watches; it never blocks buttons or the game.
+        true
     }
 }
 
