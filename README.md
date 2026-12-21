@@ -20,7 +20,13 @@ multiplayer needs the desktop relay binary and is not supported here.
   - `TouchControlsView.swift` - transparent touch overlay: steer left/right,
     GAS, BRAKE, menu keys (arrows, Enter, Esc), plus "Setup file",
     "Hide keys" / "Show keys", "FPS", "Pointer: Pad / Touch" and "Edit"
-    buttons. Every button can be moved, resized, made more transparent, added
+    buttons. The "Setup file", "Hide keys" / "Show keys", "FPS",
+    "Pointer: Pad / Touch" and "Edit" buttons live in one floating menu bar.
+    Drag the bar anywhere on the screen, or tap "▾" to collapse it to a small
+    "☰" handle; tap the handle to open it again. The bar position
+    (`menuBarCx`, `menuBarCy`) and the collapsed state (`menuBarCollapsed`) are
+    saved in `UserDefaults`. Every game button can be moved, resized, made
+    more transparent, added
     and deleted in edit mode. The layout is saved in `UserDefaults`
     (`tmnfControlButtonsV1`). A button holds its key from touch down to touch
     up for the same finger (`UITouch`), even when the finger slides off it.
@@ -71,9 +77,11 @@ multiplayer needs the desktop relay binary and is not supported here.
    - "Pointer: Pad" (default): the game area works like a laptop trackpad.
      Drag a finger to move a visible arrow cursor by a relative delta (the
      same pixel speed as a desktop mouse). Tap the game area to send a left
-     click at the cursor, or use the round "Click" button: press and hold
-     it to keep the mouse button down while you move the cursor, then
-     release it (mouse drag). The cursor hides 1.2 s after the last touch.
+     click at the cursor. For a mouse drag, press and hold on the game area
+     for 0.45 s (a short tap on a second press also works), then slide the
+     finger to move the cursor with the mouse button held down; lift the
+     finger to release the button. The cursor hides 1.2 s after the last
+     touch.
    - "Pointer: Touch": touches that miss the buttons reach the page's own
      canvas touch handler, which maps the touch point to the canvas pixel
      and sends a left-button press at that point.

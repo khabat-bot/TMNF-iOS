@@ -208,7 +208,8 @@ final class KeyButton: UIButton {
 // MARK: - Pointer mode and helpers
 
 /// How a finger on the game area controls the in-game mouse.
-/// `pad` = trackpad-style virtual cursor (relative movement + tap to click).
+/// `pad` = trackpad-style virtual cursor (relative movement, tap to click,
+/// hold or second tap to drag).
 /// `touch` = direct touch (the finger point is the mouse point).
 enum PointerMode: String {
     case pad
@@ -224,45 +225,6 @@ enum PointerMode: String {
 
     func save() {
         UserDefaults.standard.set(rawValue, forKey: PointerMode.storageKey)
-    }
-}
-
-/// Button that stays held from touch down to touch up (for the mouse button).
-final class HoldButton: UIButton {
-    var onDown: (() -> Void)?
-    var onUp: (() -> Void)?
-
-    private weak var activeTouch: UITouch?
-    private var active = false
-    private let idleColor = UIColor(white: 0.04, alpha: 0.5)
-    private let activeColor = UIColor(red: 0.48, green: 0.93, blue: 0.18, alpha: 0.62)
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard activeTouch == nil, !active, let touch = touches.first else { return }
-        activeTouch = touch
-        active = true
-        backgroundColor = activeColor
-        onDown?()
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {}
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let owner = activeTouch, touches.contains(where: { $0 === owner }) else { return }
-        finish()
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let owner = activeTouch, touches.contains(where: { $0 === owner }) else { return }
-        finish()
-    }
-
-    func finish() {
-        activeTouch = nil
-        guard active else { return }
-        active = false
-        backgroundColor = idleColor
-        onUp?()
     }
 }
 
@@ -339,8 +301,33 @@ final class TouchControlsView: UIView {
     private let fpsButton = TouchControlsView.makePill("FPS: 60")
     private let pointerButton = TouchControlsView.makePill("Pointer: Pad")
     private let editButton = TouchControlsView.makePill("Edit")
-    private let clickButton = HoldButton(frame: .zero)
+    // One floating menu bar that holds all overlay controls. It can be
+    // dragged anywhere on the screen, collapsed to a small handle, and its
+    // position and collapsed state are saved.
+    private let menuBar = UIView()
+    private let collapseButton = TouchControlsView.makePill("▾")
+    private let expandButton = TouchControlsView.makePill("☰")
+    private let menuGrip = UILabel()
+    private var menuCollapsed = false
+    private var menuCenterFraction: CGPoint?
     private let cursorView = PointerCursorView(frame: .zero)
+
+    private static let menuPillWidths: [CGFloat] = [84, 88, 104, 92, 56]
+    private static let menuGripWidth: CGFloat = 12
+    private static let menuCollapseWidth: CGFloat = 30
+    private static let menuGap: CGFloat = 5
+    private static let menuPadding: CGFloat = 6
+    private static let menuHeight: CGFloat = 40
+    private let expandSide: CGFloat = 38
+    private static let menuCxKey = "menuBarCx"
+    private static let menuCyKey = "menuBarCy"
+    private static let menuCollapsedKey = "menuBarCollapsed"
+
+    private var menuBarWidth: CGFloat {
+        let pills = TouchControlsView.menuPillWidths.reduce(0, +)
+        let gaps = CGFloat(TouchControlsView.menuPillWidths.count + 1) * TouchControlsView.menuGap
+        return TouchControlsView.menuGripWidth + pills + TouchControlsView.menuCollapseWidth + gaps + 2 * TouchControlsView.menuPadding
+    }
 
     private var cursorPoint = CGPoint.zero
     private var cursorHiddenWork: DispatchWorkItem?
@@ -349,7 +336,9 @@ final class TouchControlsView: UIView {
     private var padTouchLast = CGPoint.zero
     private var padTouchStartTime: TimeInterval = 0
     private var padTouchMoved = false
-    private var clickHeld = false
+    private var padDragging = false
+    private var padTapTime: TimeInterval = 0
+    private var padHoldWork: DispatchWorkItem?
     private let cursorSide: CGFloat = 30
 
     private let editPanel = UIView()
@@ -379,40 +368,19 @@ final class TouchControlsView: UIView {
             addSubview(button)
         }
 
-        for pill in [setupButton, keysButton, fpsButton, pointerButton, editButton] {
-            addSubview(pill)
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: Self.menuCxKey) != nil, defaults.object(forKey: Self.menuCyKey) != nil {
+            menuCenterFraction = CGPoint(
+                x: CGFloat(defaults.double(forKey: Self.menuCxKey)),
+                y: CGFloat(defaults.double(forKey: Self.menuCyKey))
+            )
         }
-        setupButton.addTarget(self, action: #selector(handleSetupTap), for: .touchUpInside)
-        keysButton.addTarget(self, action: #selector(handleKeysTap), for: .touchUpInside)
-        fpsButton.addTarget(self, action: #selector(handleFpsTap), for: .touchUpInside)
-        pointerButton.addTarget(self, action: #selector(handlePointerTap), for: .touchUpInside)
-        editButton.addTarget(self, action: #selector(handleEditTap), for: .touchUpInside)
-
-        clickButton.setTitle("Click", for: .normal)
-        clickButton.setTitleColor(.white, for: .normal)
-        clickButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold)
-        clickButton.backgroundColor = UIColor(white: 0.04, alpha: 0.5)
-        clickButton.layer.cornerCurve = .continuous
-        clickButton.layer.borderWidth = 1.5
-        clickButton.layer.borderColor = UIColor(white: 1, alpha: 0.35).cgColor
-        clickButton.layer.shadowColor = UIColor.black.cgColor
-        clickButton.layer.shadowOpacity = 0.35
-        clickButton.layer.shadowRadius = 4
-        clickButton.layer.shadowOffset = CGSize(width: 0, height: 2)
-        clickButton.isMultipleTouchEnabled = true
-        clickButton.onDown = { [weak self] in
-            guard let self = self else { return }
-            self.clickHeld = true
-            self.showCursor()
-            self.onPointerDown?()
-        }
-        clickButton.onUp = { [weak self] in
-            guard let self = self else { return }
-            self.clickHeld = false
-            self.onPointerUp?()
-            self.scheduleCursorHide(after: 1.2)
-        }
-        addSubview(clickButton)
+        menuCollapsed = defaults.bool(forKey: Self.menuCollapsedKey)
+        buildMenu()
+        addSubview(menuBar)
+        addSubview(expandButton)
+        menuBar.isHidden = menuCollapsed
+        expandButton.isHidden = !menuCollapsed
 
         buildEditPanel()
         addSubview(editPanel)
@@ -432,8 +400,8 @@ final class TouchControlsView: UIView {
 
     // MARK: - Public API
 
-    /// Show or hide the driving and menu buttons. The launcher pills stay
-    /// visible all the time.
+    /// Show or hide the driving and menu buttons. The floating menu bar
+    /// stays visible all the time.
     func setControlsVisible(_ visible: Bool) {
         controlsVisible = visible
         for button in buttons.values {
@@ -735,9 +703,23 @@ final class TouchControlsView: UIView {
         padTouchLast = loc
         padTouchStartTime = touch.timestamp
         padTouchMoved = false
+        padDragging = false
         clampCursor()
         showCursor()
         onPointerSetPos?(cursorPoint)
+        let sinceLastTap = touch.timestamp - padTapTime
+        if padTapTime > 0 && sinceLastTap >= 0 && sinceLastTap < 0.35 {
+            // A second quick press holds the mouse button for a drag.
+            startPadDrag()
+        } else {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self = self, let owner = self.padTouch, owner === touch, !self.padTouchMoved else { return }
+                // Press and hold, then slide, gives a mouse drag.
+                self.startPadDrag()
+            }
+            padHoldWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+        }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -746,7 +728,11 @@ final class TouchControlsView: UIView {
         let dx = loc.x - padTouchLast.x
         let dy = loc.y - padTouchLast.y
         padTouchLast = loc
-        if hypot(loc.x - padTouchStart.x, loc.y - padTouchStart.y) > 8 { padTouchMoved = true }
+        if hypot(loc.x - padTouchStart.x, loc.y - padTouchStart.y) > 8 {
+            padTouchMoved = true
+            padHoldWork?.cancel()
+            padHoldWork = nil
+        }
         if dx != 0 || dy != 0 {
             moveCursor(dx: dx, dy: dy)
             onPointerMove?(CGPoint(x: dx, y: dy))
@@ -757,6 +743,13 @@ final class TouchControlsView: UIView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let owner = padTouch, let touch = touches.first(where: { $0 === owner }) else { return }
         padTouch = nil
+        padHoldWork?.cancel()
+        padHoldWork = nil
+        if padDragging {
+            endPadDrag()
+            scheduleCursorHide(after: 1.2)
+            return
+        }
         let loc = touch.location(in: self)
         let moved = padTouchMoved || hypot(loc.x - padTouchStart.x, loc.y - padTouchStart.y) > 10
         let duration = touch.timestamp - padTouchStartTime
@@ -764,6 +757,7 @@ final class TouchControlsView: UIView {
             // A short tap without movement is a left click at the cursor.
             showCursor()
             onPointerClick?()
+            padTapTime = touch.timestamp
         }
         scheduleCursorHide(after: 1.2)
     }
@@ -771,14 +765,34 @@ final class TouchControlsView: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let owner = padTouch, touches.contains(where: { $0 === owner }) else { return }
         padTouch = nil
+        padHoldWork?.cancel()
+        padHoldWork = nil
+        if padDragging { endPadDrag() }
+        padTapTime = 0
         scheduleCursorHide(after: 1.2)
+    }
+
+    /// Holds the mouse button down at the cursor (start of a drag).
+    private func startPadDrag() {
+        padHoldWork?.cancel()
+        padHoldWork = nil
+        guard !padDragging else { return }
+        padDragging = true
+        padTapTime = 0
+        showCursor()
+        onPointerDown?()
+    }
+
+    private func endPadDrag() {
+        guard padDragging else { return }
+        padDragging = false
+        padTapTime = 0
+        onPointerUp?()
     }
 
     private func updatePointerUI() {
         pointerButton.setTitle(pointerMode == .pad ? "Pointer: Pad" : "Pointer: Touch", for: .normal)
-        clickButton.isHidden = pointerMode != .pad
         if pointerMode != .pad { hideCursor() }
-        setNeedsLayout()
     }
 
     private func moveCursor(dx: CGFloat, dy: CGFloat) {
@@ -822,7 +836,7 @@ final class TouchControlsView: UIView {
         cursorHiddenWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
-            if self.padTouch == nil && !self.clickHeld { self.cursorView.isHidden = true }
+            if self.padTouch == nil && !self.padDragging { self.cursorView.isHidden = true }
         }
         cursorHiddenWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -830,9 +844,11 @@ final class TouchControlsView: UIView {
 
     /// Ends any pointer press (used for edit mode, app switch, mode change).
     func cancelPointerPress() {
+        padHoldWork?.cancel()
+        padHoldWork = nil
         padTouch = nil
-        clickHeld = false
-        clickButton.finish()
+        padDragging = false
+        padTapTime = 0
         hideCursor()
     }
 
@@ -869,33 +885,148 @@ final class TouchControlsView: UIView {
         let h = bounds.height
         let ins = safeAreaInsets
 
-        // Launcher pills, bottom-center.
-        let pillHeight: CGFloat = 30
-        let widths: [CGFloat] = [84, 88, 104, 92, 56]
-        let pills = [setupButton, keysButton, fpsButton, pointerButton, editButton]
-        let pillGap: CGFloat = 5
-        let total = widths.reduce(0, +) + pillGap * CGFloat(pills.count - 1)
-        var px = (w - total) / 2
-        let py = h - ins.bottom - 6 - pillHeight
-        for (pill, width) in zip(pills, widths) {
-            pill.frame = CGRect(x: px, y: py, width: width, height: pillHeight)
-            px += width + pillGap
-        }
-
         // Edit panel, top-center.
         let panelWidth = min(max(200, w - 2 * max(12, max(ins.left, ins.right)) - 12), 640)
         editPanel.frame = CGRect(x: (w - panelWidth) / 2, y: ins.top + 52, width: panelWidth, height: 42)
 
-        // Mouse click button (press and hold = drag), right side, pad mode only.
-        let clickSide: CGFloat = 64
-        clickButton.frame = CGRect(
-            x: w - ins.right - 12 - clickSide,
-            y: h * 0.42 - clickSide / 2,
-            width: clickSide,
-            height: clickSide
+        // Floating menu bar, default bottom-center. The saved center is a
+        // fraction of the screen, so it stays in place on other sizes.
+        let menuSize = CGSize(width: menuBarWidth, height: Self.menuHeight)
+        let defaultCenter = CGPoint(x: w / 2, y: h - ins.bottom - 6 - menuSize.height / 2)
+        let baseCenter = menuCenterFraction.map { CGPoint(x: $0.x * w, y: $0.y * h) } ?? defaultCenter
+        menuBar.bounds = CGRect(origin: .zero, size: menuSize)
+        menuBar.center = clampMenuCenter(baseCenter, size: menuSize)
+        let handleSize = CGSize(width: expandSide, height: expandSide)
+        let handleCenter = clampMenuCenter(baseCenter, size: handleSize)
+        expandButton.frame = CGRect(
+            x: handleCenter.x - expandSide / 2,
+            y: handleCenter.y - expandSide / 2,
+            width: expandSide,
+            height: expandSide
         )
-        clickButton.layer.cornerRadius = clickSide / 2
+        expandButton.layer.cornerRadius = expandSide / 2
         clampCursor()
+    }
+
+    // MARK: - Floating menu bar
+
+    private func buildMenu() {
+        menuBar.backgroundColor = UIColor(white: 0.04, alpha: 0.72)
+        menuBar.layer.cornerRadius = 12
+        menuBar.layer.cornerCurve = .continuous
+        menuBar.layer.borderWidth = 1
+        menuBar.layer.borderColor = UIColor(white: 1, alpha: 0.22).cgColor
+        menuBar.isMultipleTouchEnabled = true
+
+        menuGrip.text = "⋮⋮"
+        menuGrip.textColor = UIColor(white: 1, alpha: 0.55)
+        menuGrip.font = .systemFont(ofSize: 13, weight: .bold)
+        menuGrip.textAlignment = .center
+        menuGrip.isUserInteractionEnabled = false
+        menuGrip.translatesAutoresizingMaskIntoConstraints = false
+
+        collapseButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold)
+        expandButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .bold)
+        expandButton.backgroundColor = UIColor(white: 0.04, alpha: 0.72)
+        expandButton.layer.borderColor = UIColor(white: 1, alpha: 0.28).cgColor
+
+        let pills = [setupButton, keysButton, fpsButton, pointerButton, editButton, collapseButton]
+        let widths = Self.menuPillWidths + [Self.menuCollapseWidth]
+        for pill in pills {
+            pill.translatesAutoresizingMaskIntoConstraints = false
+            pill.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        }
+        for (pill, width) in zip(pills, widths) {
+            pill.widthAnchor.constraint(equalToConstant: width).isActive = true
+        }
+        menuGrip.widthAnchor.constraint(equalToConstant: Self.menuGripWidth).isActive = true
+
+        let stack = UIStackView(arrangedSubviews: [menuGrip, setupButton, keysButton, fpsButton, pointerButton, editButton, collapseButton])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = Self.menuGap
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        menuBar.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: menuBar.leadingAnchor, constant: Self.menuPadding),
+            stack.trailingAnchor.constraint(equalTo: menuBar.trailingAnchor, constant: -Self.menuPadding),
+            stack.topAnchor.constraint(equalTo: menuBar.topAnchor, constant: 5),
+            stack.bottomAnchor.constraint(equalTo: menuBar.bottomAnchor, constant: -5)
+        ])
+
+        setupButton.addTarget(self, action: #selector(handleSetupTap), for: .touchUpInside)
+        keysButton.addTarget(self, action: #selector(handleKeysTap), for: .touchUpInside)
+        fpsButton.addTarget(self, action: #selector(handleFpsTap), for: .touchUpInside)
+        pointerButton.addTarget(self, action: #selector(handlePointerTap), for: .touchUpInside)
+        editButton.addTarget(self, action: #selector(handleEditTap), for: .touchUpInside)
+        collapseButton.addTarget(self, action: #selector(handleCollapseTap), for: .touchUpInside)
+        expandButton.addTarget(self, action: #selector(handleExpandTap), for: .touchUpInside)
+
+        // Drag the bar or the collapsed handle anywhere on the screen.
+        for view in [menuBar, expandButton] as [UIView] {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handleMenuPan(_:)))
+            pan.maximumNumberOfTouches = 1
+            view.addGestureRecognizer(pan)
+        }
+    }
+
+    @objc private func handleMenuPan(_ gesture: UIPanGestureRecognizer) {
+        let active: UIView = menuCollapsed ? expandButton : menuBar
+        let size = menuCollapsed
+            ? CGSize(width: expandSide, height: expandSide)
+            : CGSize(width: menuBarWidth, height: Self.menuHeight)
+        let t = gesture.translation(in: self)
+        gesture.setTranslation(.zero, in: self)
+        let center = clampMenuCenter(CGPoint(x: active.center.x + t.x, y: active.center.y + t.y), size: size)
+        active.center = center
+        switch gesture.state {
+        case .ended, .cancelled, .failed:
+            saveMenuCenter(center, size: size)
+        default:
+            break
+        }
+    }
+
+    @objc private func handleCollapseTap() {
+        setMenuCollapsed(true)
+    }
+
+    @objc private func handleExpandTap() {
+        setMenuCollapsed(false)
+    }
+
+    private func setMenuCollapsed(_ collapsed: Bool) {
+        menuCollapsed = collapsed
+        UserDefaults.standard.set(collapsed, forKey: Self.menuCollapsedKey)
+        menuBar.isHidden = collapsed
+        expandButton.isHidden = !collapsed
+        setNeedsLayout()
+    }
+
+    /// Keeps the menu bar or its handle fully on screen, inside the safe area.
+    private func clampMenuCenter(_ point: CGPoint, size: CGSize) -> CGPoint {
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 0, h > 0 else { return point }
+        let ins = safeAreaInsets
+        let minX = max(4, ins.left) + size.width / 2
+        let maxX = w - max(4, ins.right) - size.width / 2
+        let minY = max(4, ins.top) + size.height / 2
+        let maxY = h - max(4, ins.bottom) - size.height / 2
+        let x = maxX >= minX ? min(max(point.x, minX), maxX) : w / 2
+        let y = maxY >= minY ? min(max(point.y, minY), maxY) : h / 2
+        return CGPoint(x: x, y: y)
+    }
+
+    private func saveMenuCenter(_ center: CGPoint, size: CGSize) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let c = clampMenuCenter(center, size: size)
+        let fx = c.x / bounds.width
+        let fy = c.y / bounds.height
+        menuCenterFraction = CGPoint(x: fx, y: fy)
+        let defaults = UserDefaults.standard
+        defaults.set(Double(fx), forKey: Self.menuCxKey)
+        defaults.set(Double(fy), forKey: Self.menuCyKey)
     }
 
     /// Pass through touches that do not land on a control (direct-touch mode).
