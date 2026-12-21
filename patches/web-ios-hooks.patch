@@ -1,0 +1,109 @@
+diff --git a/main.js b/main.js
+index 32f19c0..8f11fed 100644
+--- a/main.js
++++ b/main.js
+@@ -701,7 +701,7 @@ async function runImportWorker(payload) {
+   btnPickExe.disabled = true;
+   showError('');
+   setProgress(2, 'Preparing game files...', true);
+-  appendLog(`[Import] Starting ${payload.file.name}...`);
++  appendLog(`[Import] Starting ${payload.file?.name || payload.fileName || 'setup'}...`);
+ 
+   const workerUrl = new URL('./src/runtime/import_worker.js', window.location.href);
+   const worker = new Worker(workerUrl, { type: 'module' });
+@@ -751,6 +751,23 @@ function importExeFile(file) {
+   runImportWorker({ type: 'import-exe', file, lzmaWasmUrl });
+ }
+ 
++// iOS wrapper hook: import a setup file that the native app picked and serves
++// over HTTP with byte-range support (the worker reads it slice by slice).
++window.__tmnfNativeImport = async function () {
++  const infoResp = await fetch('./__native_exe__/info', { cache: 'no-store' });
++  if (!infoResp.ok) throw new Error('No setup file was picked.');
++  const info = await infoResp.json();
++  const lzmaWasmUrl = new URL('./wasm/lzma_dec.wasm', window.location.href).href;
++  const ok = await runImportWorker({
++    type: 'import-exe',
++    fileUrl: './__native_exe__',
++    fileName: info.name || 'tmnationsforever_setup.exe',
++    fileSize: info.size,
++    lzmaWasmUrl,
++  });
++  return ok;
++};
++
+ btnPickExe.addEventListener('click', () => inputExe.click());
+ inputExe.addEventListener('change', () => {
+   if (inputExe.files?.[0]) importExeFile(inputExe.files[0]);
+diff --git a/src/runtime/import_worker.js b/src/runtime/import_worker.js
+index 6f6778b..1621305 100644
+--- a/src/runtime/import_worker.js
++++ b/src/runtime/import_worker.js
+@@ -11,26 +11,49 @@ self.onmessage = async (ev) => {
+   const msg = ev.data || {};
+   try {
+     if (msg.type === 'import-exe') {
+-      await handleImportExe(msg.file, msg.lzmaWasmUrl);
++      await handleImportExe(msg.file, msg.lzmaWasmUrl, msg.fileUrl, msg.fileName, msg.fileSize);
+     }
+   } catch (err) {
+     self.postMessage({ type: 'error', message: err?.message || String(err) });
+   }
+ };
+ 
+-async function handleImportExe(file, lzmaWasmUrl) {
++async function handleImportExe(file, lzmaWasmUrl, fileUrl, fileName, fileSize) {
+   self.postMessage({ type: 'progress', pct: 2, text: 'Reading installer...' });
+   const lzmaResp = await fetch(lzmaWasmUrl);
+   if (!lzmaResp.ok) throw new Error(`Failed to fetch lzma_dec.wasm (HTTP ${lzmaResp.status})`);
+   const lzmaBytes = await lzmaResp.arrayBuffer();
+ 
+-  const reader = {
+-    size: file.size,
+-    async readSlice(offset, length) {
+-      const ab = await file.slice(offset, offset + length).arrayBuffer();
+-      return new Uint8Array(ab);
+-    },
+-  };
++  let reader;
++  let sourceName;
++  if (file) {
++    sourceName = file.name;
++    reader = {
++      size: file.size,
++      async readSlice(offset, length) {
++        const ab = await file.slice(offset, offset + length).arrayBuffer();
++        return new Uint8Array(ab);
++      },
++    };
++  } else {
++    // iOS wrapper path: the setup file is served with HTTP byte ranges.
++    sourceName = fileName || 'tmnationsforever_setup.exe';
++    if (!fileUrl || !(fileSize > 0)) throw new Error('Missing setup file.');
++    reader = {
++      size: fileSize,
++      async readSlice(offset, length) {
++        const end = Math.min(fileSize, offset + length) - 1;
++        const resp = await fetch(fileUrl, {
++          headers: { Range: `bytes=${offset}-${end}` },
++          cache: 'no-store',
++        });
++        if (!resp.ok) throw new Error(`Could not read setup file (HTTP ${resp.status})`);
++        const ab = await resp.arrayBuffer();
++        if (ab.byteLength !== end - offset + 1) throw new Error('Short read from setup file.');
++        return new Uint8Array(ab);
++      },
++    };
++  }
+ 
+   const installer = await openInnoSetupInstaller(reader, lzmaBytes);
+   self.postMessage({
+@@ -106,7 +129,7 @@ async function handleImportExe(file, lzmaWasmUrl) {
+   const manifest = buildManifestFromFileList(installedList);
+   const meta = {
+     version: 1,
+-    sourceName: file.name,
++    sourceName,
+     installedAt: new Date().toISOString(),
+     fileCount: installedList.length,
+     totalBytes: installedList.reduce((a, f) => a + f.size, 0),
