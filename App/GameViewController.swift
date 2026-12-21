@@ -1,0 +1,352 @@
+import UIKit
+import WebKit
+import UniformTypeIdentifiers
+
+final class GameViewController: UIViewController {
+
+    private let server: LocalServer
+    private var webView: WKWebView!
+    private var overlay: TouchControlsView!
+    private var pollTimer: Timer?
+    private var serverPort: Int = 0
+
+    private var gameStarted = false
+    private var keysVisible = true
+    private var manualShow = false
+    private var pressedKeys: Set<String> = []
+
+    private var exeURL: URL?
+    private var exeScopeActive = false
+    private var didReportLoadError = false
+
+    init() {
+        let webRoot = Bundle.main.url(forResource: "Web", withExtension: nil)
+            ?? Bundle.main.bundleURL.appendingPathComponent("Web")
+        server = LocalServer(webRoot: webRoot)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    // MARK: - Lifecycle
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+
+        keysVisible = UserDefaults.standard.object(forKey: "keysVisible") as? Bool ?? true
+
+        serverPort = server.start()
+        guard serverPort > 0 else {
+            showFatal("Could not start the local web server.")
+            return
+        }
+
+        let userContent = WKUserContentController()
+        userContent.addUserScript(WKUserScript(source: KeyBridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.userContentController = userContent
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.isInspectable = true
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.backgroundColor = .black
+        webView.isOpaque = true
+        webView.scrollView.backgroundColor = .black
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.bounces = false
+        webView.scrollView.showsVerticalScrollIndicator = false
+        webView.scrollView.showsHorizontalScrollIndicator = false
+        webView.allowsBackForwardNavigationGestures = false
+        self.webView = webView
+        view.addSubview(webView)
+
+        let overlay = TouchControlsView(frame: .zero)
+        overlay.onKeyDown = { [weak self] code in self?.keyDown(code) }
+        overlay.onKeyUp = { [weak self] code in self?.keyUp(code) }
+        overlay.onTap = { [weak self] code in self?.tapKey(code) }
+        overlay.onPickSetup = { [weak self] in self?.pickSetupFile() }
+        overlay.onToggleKeys = { [weak self] in self?.toggleKeys() }
+        self.overlay = overlay
+        view.addSubview(overlay)
+
+        loadGamePage()
+        updateControlsVisibility()
+
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.pollGameState()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
+
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    deinit {
+        pollTimer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        webView?.frame = view.bounds
+        overlay?.frame = view.bounds
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    override var prefersStatusBarHidden: Bool { true }
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
+
+    // MARK: - Web page
+
+    private func loadGamePage() {
+        var comps = URLComponents()
+        comps.scheme = "http"
+        comps.host = "127.0.0.1"
+        comps.port = serverPort
+        comps.path = "/"
+        // "off" hides the page's own touch overlay; the native overlay replaces it.
+        comps.queryItems = [URLQueryItem(name: "touch", value: "off")]
+        guard let url = comps.url else { return }
+        webView.load(URLRequest(url: url))
+    }
+
+    private func isInternal(_ url: URL) -> Bool {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "about" || scheme == "data" || scheme == "blob" { return true }
+        return scheme == "http" && url.host == "127.0.0.1" && url.port == serverPort
+    }
+
+    private func openExternally(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return }
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+    }
+
+    private func pollGameState() {
+        webView.evaluateJavaScript("(function(){var o=document.getElementById('overlay');return (o && o.classList.contains('hidden'))?1:0;})()") { [weak self] value, _ in
+            guard let self = self else { return }
+            let started = (value as? NSNumber)?.intValue == 1
+            guard started != self.gameStarted else { return }
+            self.gameStarted = started
+            if started { self.manualShow = false }
+            self.updateControlsVisibility()
+        }
+    }
+
+    // MARK: - Touch keys
+
+    private func keyDown(_ code: String) {
+        pressedKeys.insert(code)
+        evaluateTouch("window.__tmnfTouch && window.__tmnfTouch.down('\(code)');")
+    }
+
+    private func keyUp(_ code: String) {
+        pressedKeys.remove(code)
+        evaluateTouch("window.__tmnfTouch && window.__tmnfTouch.up('\(code)');")
+    }
+
+    private func tapKey(_ code: String) {
+        guard !pressedKeys.contains(code) else { return }
+        keyDown(code)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
+            self?.keyUp(code)
+        }
+    }
+
+    private func releaseAllKeys() {
+        guard !pressedKeys.isEmpty else { return }
+        for code in Array(pressedKeys) {
+            keyUp(code)
+        }
+    }
+
+    private func evaluateTouch(_ js: String) {
+        guard webView != nil else { return }
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func toggleKeys() {
+        if gameStarted {
+            keysVisible.toggle()
+            UserDefaults.standard.set(keysVisible, forKey: "keysVisible")
+        } else {
+            manualShow.toggle()
+            keysVisible = true
+        }
+        updateControlsVisibility()
+    }
+
+    private func updateControlsVisibility() {
+        let show = keysVisible && (gameStarted || manualShow)
+        overlay.setControlsVisible(show)
+        overlay.setKeysTitle(show ? "Hide keys" : "Show keys")
+        if !show {
+            releaseAllKeys()
+        }
+    }
+
+    // MARK: - App state
+
+    @objc private func appWillResignActive() {
+        releaseAllKeys()
+    }
+
+    @objc private func appDidBecomeActive() {
+        server.ensureRunning()
+        evaluateTouch("window.__tmnfTouch && window.__tmnfTouch.releaseAll();")
+    }
+
+    // MARK: - Native setup exe picker
+
+    private func pickSetupFile() {
+        releaseAllKeys()
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item, .data], asCopy: false)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        present(picker, animated: true)
+    }
+
+    private func endExeAccess() {
+        if exeScopeActive, let url = exeURL {
+            url.stopAccessingSecurityScopedResource()
+        }
+        exeScopeActive = false
+    }
+
+    private func showAlert(title: String, message: String) {
+        guard presentedViewController == nil else { return }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+
+    private func showFatal(_ message: String) {
+        let label = UILabel()
+        label.text = message
+        label.textColor = .white
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.frame = view.bounds
+        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(label)
+    }
+}
+
+// MARK: - WKNavigationDelegate
+
+extension GameViewController: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.cancel)
+            return
+        }
+        if isInternal(url) {
+            decisionHandler(.allow)
+            return
+        }
+        // External links (for example the installer download) open in Safari.
+        openExternally(url)
+        decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        didReportLoadError = false
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        reportLoadError(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        reportLoadError(error)
+    }
+
+    private func reportLoadError(_ error: Error) {
+        guard !didReportLoadError else { return }
+        didReportLoadError = true
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        showAlert(title: "Page did not load", message: error.localizedDescription)
+    }
+
+    /// Called when iOS kills the WebContent process (for example on memory pressure).
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        releaseAllKeys()
+        gameStarted = false
+        updateControlsVisibility()
+        webView.reload()
+    }
+}
+
+// MARK: - WKUIDelegate
+
+extension GameViewController: WKUIDelegate {
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, forNavigationAction navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = navigationAction.request.url {
+            openExternally(url)
+        }
+        return nil
+    }
+}
+
+// MARK: - UIDocumentPickerDelegate
+
+extension GameViewController: UIDocumentPickerDelegate {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+
+        endExeAccess()
+        exeURL = url
+        exeScopeActive = url.startAccessingSecurityScopedResource()
+        server.setNativeExe(url)
+
+        webView.callAsyncJavaScript("return await window.__tmnfNativeImport();", arguments: [:], in: nil, in: .page) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success:
+                break
+            case .failure(let error):
+                self.showAlert(title: "Setup file not imported", message: self.describe(error))
+            }
+            // The import worker has finished reading the file.
+            self.server.setNativeExe(nil)
+            self.endExeAccess()
+            self.exeURL = nil
+        }
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        server.setNativeExe(nil)
+        endExeAccess()
+        exeURL = nil
+    }
+
+    private func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        if let message = ns.userInfo["WKJavaScriptExceptionMessage"] as? String, !message.isEmpty {
+            return message
+        }
+        return error.localizedDescription
+    }
+}
