@@ -396,7 +396,6 @@ final class TouchControlsView: UIView {
         opacitySlider.maximumValue = 1.0
         opacitySlider.addTarget(self, action: #selector(handleOpacitySlider), for: .valueChanged)
         for slider in [sizeSlider, opacitySlider] {
-            slider.preferredMaxLayoutWidth = 96
             slider.widthAnchor.constraint(equalToConstant: 96).isActive = true
         }
 
