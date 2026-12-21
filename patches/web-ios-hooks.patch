@@ -1,8 +1,42 @@
 diff --git a/main.js b/main.js
-index 32f19c0..8f11fed 100644
+index 32f19c0..87f70ae 100644
 --- a/main.js
 +++ b/main.js
-@@ -701,7 +701,7 @@ async function runImportWorker(payload) {
+@@ -100,6 +100,33 @@ const savedAA = params.get('aa') || localStorage.getItem('tmnf_aa') || 'auto';
+ const savedTouch = (params.get('touch') || localStorage.getItem('tmnf_touch') || 'auto').trim().toLowerCase();
+ const savedRelay = (params.get('relay') ?? localStorage.getItem('tmnf_relay') ?? '').trim();
+ 
++// Frame rate limit (30, 60, 90, 120, or uncapped). The native wrapper sets it with the 'fps' URL param.
++let frameLimitMs = 1000 / 60;
++function applyFpsLimit(value) {
++  const raw = String(value ?? '').trim().toLowerCase();
++  let ms = 1000 / 60;
++  if (raw === 'uncapped' || raw === 'unlimited' || raw === 'max' || raw === '0' || raw === 'off') {
++    ms = 0;
++  } else {
++    const n = parseFloat(raw);
++    if (Number.isFinite(n) && n >= 15 && n <= 480) ms = 1000 / n;
++  }
++  frameLimitMs = ms;
++  const label = ms === 0 ? 'uncapped' : String(Math.round(1000 / ms));
++  try { localStorage.setItem('tmnf_fps_limit', label); } catch {}
++  return label;
++}
++applyFpsLimit(params.get('fps') || localStorage.getItem('tmnf_fps_limit') || '60');
++window.__tmnfSetFpsLimit = function (value) {
++  const label = applyFpsLimit(value);
++  try {
++    const u = new URL(window.location.href);
++    u.searchParams.set('fps', label);
++    history.replaceState(null, '', u.toString());
++  } catch {}
++  return label;
++};
++
+ function parseWxH(str) {
+   const m = String(str || '').trim().match(/^(\d{3,4})\s*[x×]\s*(\d{3,4})$/i);
+   if (!m) return null;
+@@ -701,7 +728,7 @@ async function runImportWorker(payload) {
    btnPickExe.disabled = true;
    showError('');
    setProgress(2, 'Preparing game files...', true);
@@ -11,7 +45,7 @@ index 32f19c0..8f11fed 100644
  
    const workerUrl = new URL('./src/runtime/import_worker.js', window.location.href);
    const worker = new Worker(workerUrl, { type: 'module' });
-@@ -751,6 +751,23 @@ function importExeFile(file) {
+@@ -751,6 +778,23 @@ function importExeFile(file) {
    runImportWorker({ type: 'import-exe', file, lzmaWasmUrl });
  }
  
@@ -35,6 +69,27 @@ index 32f19c0..8f11fed 100644
  btnPickExe.addEventListener('click', () => inputExe.click());
  inputExe.addEventListener('change', () => {
    if (inputExe.files?.[0]) importExeFile(inputExe.files[0]);
+@@ -961,6 +1005,7 @@ async function launch() {
+     let lastInsns = 0;
+     let lastFrames = 0;
+     let booting = true;
++    let nextFrameAt = 0;
+ 
+     function tick(now) {
+       requestAnimationFrame(tick);
+@@ -969,6 +1014,12 @@ async function launch() {
+       if (rafDelta >= 4 && rafDelta <= 40) {
+         vsyncMs = vsyncMs * 0.92 + rafDelta * 0.08;
+       }
++      if (frameLimitMs > 0) {
++        if (now + 0.3 < nextFrameAt) return;
++        if (nextFrameAt < now - frameLimitMs) nextFrameAt = now;
++        nextFrameAt += frameLimitMs;
++        if (nextFrameAt < now) nextFrameAt = now + frameLimitMs;
++      }
+ 
+       if (!paused && runtime && !runtime.win32.exited) {
+         try {
 diff --git a/src/runtime/import_worker.js b/src/runtime/import_worker.js
 index 6f6778b..1621305 100644
 --- a/src/runtime/import_worker.js
@@ -107,3 +162,135 @@ index 6f6778b..1621305 100644
      installedAt: new Date().toISOString(),
      fileCount: installedList.length,
      totalBytes: installedList.reduce((a, f) => a + f.size, 0),
+diff --git a/src/runtime/input_bridge.js b/src/runtime/input_bridge.js
+index 4a3c635..ae4c4ec 100644
+--- a/src/runtime/input_bridge.js
++++ b/src/runtime/input_bridge.js
+@@ -99,21 +99,53 @@ export function attachInputBridge(canvas, runtime) {
+   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+ 
+   // Direct touch -> mouse mapping on canvas so tapping TrackMania menus works immediately on iPhone/iPad
+-  const toTouchCoords = (touch) => {
++  const toTouchCoords = (clientX, clientY) => {
++    // Map from the canvas content box (inside its border) so the point lands on the exact pixel.
+     const rect = canvas.getBoundingClientRect();
+-    const x = Math.max(0, Math.min(canvas.width - 1, Math.round((touch.clientX - rect.left) * (canvas.width / Math.max(1, rect.width)))));
+-    const y = Math.max(0, Math.min(canvas.height - 1, Math.round((touch.clientY - rect.top) * (canvas.height / Math.max(1, rect.height)))));
++    const left = rect.left + canvas.clientLeft;
++    const top = rect.top + canvas.clientTop;
++    const boxW = canvas.clientWidth || rect.width || 1;
++    const boxH = canvas.clientHeight || rect.height || 1;
++    const x = Math.max(0, Math.min(canvas.width - 1, Math.round((clientX - left) * (canvas.width / Math.max(1, boxW)))));
++    const y = Math.max(0, Math.min(canvas.height - 1, Math.round((clientY - top) * (canvas.height / Math.max(1, boxH)))));
+     return { x, y, lParam: ((y & 0xFFFF) << 16) | (x & 0xFFFF) };
+   };
+   let activeCanvasTouchId = null;
++  let canvasPressDown = false;
++  let lastTouchClientX = null;
++  let lastTouchClientY = null;
++
++  // Always ends the press, whatever ended it (finger up, touch cancel, blur, app switch).
++  const endCanvasPress = (clientX, clientY, ts) => {
++    activeCanvasTouchId = null;
++    if (!canvasPressDown) return;
++    canvasPressDown = false;
++    const cx = (typeof clientX === 'number') ? clientX : lastTouchClientX;
++    const cy = (typeof clientY === 'number') ? clientY : lastTouchClientY;
++    let lParam = ((Number(lastY) & 0xFFFF) << 16) | (Number(lastX) & 0xFFFF);
++    if (cx !== null && cy !== null) {
++      const p = toTouchCoords(cx, cy);
++      lParam = p.lParam;
++      if (runtime.win32) { runtime.win32.cursorX = p.x; runtime.win32.cursorY = p.y; }
++    }
++    if (runtime.win32) runtime.win32.keyState[0x01] = 0; // VK_LBUTTON up
++    if (runtime.dinput) runtime.dinput.pushMouseButton(0, false, ts);
++    pushMsg(0x0202, 0, lParam); // WM_LBUTTONUP
++    lastTouchClientX = null;
++    lastTouchClientY = null;
++  };
+ 
+   canvas.addEventListener('touchstart', (e) => {
+     if (runtime.openal) runtime.openal.unlock();
+-    if (activeCanvasTouchId !== null || e.changedTouches.length === 0) return;
++    // Never scroll, zoom, or let the browser synthesize mouse events from touches.
++    e.preventDefault();
++    if (activeCanvasTouchId !== null || canvasPressDown || e.changedTouches.length === 0) return;
+     const t = e.changedTouches[0];
+     activeCanvasTouchId = t.identifier;
+-    e.preventDefault();
+-    const { x, y, lParam } = toTouchCoords(t);
++    lastTouchClientX = t.clientX;
++    lastTouchClientY = t.clientY;
++    const { x, y, lParam } = toTouchCoords(t.clientX, t.clientY);
++    canvasPressDown = true;
+     if (runtime.win32) {
+       runtime.win32.cursorX = x;
+       runtime.win32.cursorY = y;
+@@ -137,7 +169,9 @@ export function attachInputBridge(canvas, runtime) {
+       const t = e.changedTouches[i];
+       if (t.identifier !== activeCanvasTouchId) continue;
+       e.preventDefault();
+-      const { x, y, lParam } = toTouchCoords(t);
++      lastTouchClientX = t.clientX;
++      lastTouchClientY = t.clientY;
++      const { x, y, lParam } = toTouchCoords(t.clientX, t.clientY);
+       if (runtime.win32) { runtime.win32.cursorX = x; runtime.win32.cursorY = y; }
+       if (runtime.dinput) {
+         if (lastX !== null) {
+@@ -152,25 +186,29 @@ export function attachInputBridge(canvas, runtime) {
+   }, { passive: false });
+ 
+   const endCanvasTouch = (e) => {
+-    if (activeCanvasTouchId === null) return;
++    if (activeCanvasTouchId === null && !canvasPressDown) return;
++    if (e.type === 'touchcancel') {
++      if (typeof e.preventDefault === 'function') e.preventDefault();
++      endCanvasPress(null, null, e.timeStamp);
++      return;
++    }
+     for (let i = 0; i < e.changedTouches.length; i++) {
+       const t = e.changedTouches[i];
+       if (t.identifier !== activeCanvasTouchId) continue;
+-      activeCanvasTouchId = null;
+       e.preventDefault();
+-      const { x, y, lParam } = toTouchCoords(t);
+-      if (runtime.win32) {
+-        runtime.win32.cursorX = x;
+-        runtime.win32.cursorY = y;
+-        runtime.win32.keyState[0x01] = 0;
+-      }
+-      if (runtime.dinput) runtime.dinput.pushMouseButton(0, false, e.timeStamp);
+-      pushMsg(0x0202, 0, lParam); // WM_LBUTTONUP
+-      break;
++      endCanvasPress(t.clientX, t.clientY, e.timeStamp);
++      return;
++    }
++    // The active touch is not in the list (for example a system cancel): still end the press.
++    if (!e.touches || e.touches.length === 0) {
++      endCanvasPress(null, null, e.timeStamp);
+     }
+   };
+   canvas.addEventListener('touchend', endCanvasTouch, { passive: false });
+   canvas.addEventListener('touchcancel', endCanvasTouch, { passive: false });
++  // Backup listeners: end the press even if the end event does not reach the canvas.
++  window.addEventListener('touchend', endCanvasTouch, { passive: false, capture: true });
++  window.addEventListener('touchcancel', endCanvasTouch, { passive: false, capture: true });
+ 
+   // Virtual key emitter for mobile touch joystick & action buttons (shares exact DirectInput8 + Win32 path)
+   const virtualDown = new Set();
+@@ -238,12 +276,14 @@ export function attachInputBridge(canvas, runtime) {
+ 
+   // Prevent stuck keys on tab switch / focus loss
+   const releaseAll = () => {
++    for (const code of Array.from(virtualDown)) setVirtualKey(code, false);
+     virtualDown.clear();
+-    activeCanvasTouchId = null;
++    endCanvasPress(null, null, performance.now());
+     runtime.dinput?.releaseAllKeys();
+     if (runtime.win32?.keyState) runtime.win32.keyState.fill(0);
+   };
+   window.addEventListener('blur', releaseAll);
++  window.addEventListener('pagehide', releaseAll);
+   document.addEventListener('visibilitychange', () => {
+     if (document.hidden) releaseAll();
+   });
