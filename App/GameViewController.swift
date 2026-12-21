@@ -69,6 +69,20 @@ final class GameViewController: UIViewController {
         userContent.addUserScript(WKUserScript(source: KeyBridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         userContent.addUserScript(WKUserScript(source: AddonBridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
 
+        // One menu bar only: hide the page's own header. Its useful settings
+        // (graphics, sound, stats, pause) stay in the page drawer, opened from
+        // our "More" pill.
+        let nativeCSS = """
+        header { display: none !important; }
+        :root { --header-h: 0px !important; }
+        #btnImmersiveMenu { display: none !important; }
+        #btnFullscreen, #btnImmersive { display: none !important; }
+        """
+        if let cssLit = Self.jsStringLiteral(nativeCSS) {
+            let cssJS = "(function(){var s=document.createElement('style');s.id='tmnf-native-ui';s.textContent=\(cssLit);(document.head||document.documentElement).appendChild(s);})();"
+            userContent.addUserScript(WKUserScript(source: cssJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
+
         let config = WKWebViewConfiguration()
         // Let requestAnimationFrame run above 60 Hz on ProMotion phones.
         PromotionSupport.enableHighRefreshRate(on: config.preferences)
@@ -133,12 +147,15 @@ final class GameViewController: UIViewController {
         overlay.onPointerUp = { [weak self] in
             self?.evaluateTouch("window.__tmnfPointer && window.__tmnfPointer.up();")
         }
-        overlay.onPointerClick = { [weak self] in
-            self?.evaluateTouch("window.__tmnfPointer && window.__tmnfPointer.click();")
+        overlay.onPointerClick = { [weak self] point in
+            guard let self = self else { return }
+            let js = String(format: "window.__tmnfCursorClick && window.__tmnfCursorClick(%.1f, %.1f);", point.x, point.y)
+            self.evaluateTouch(js)
         }
         overlay.onToggleSteam = { [weak self] in self?.toggleSteamPanel() }
         overlay.onToggleType = { [weak self] in self?.toggleTypePanel() }
         overlay.onToggleFiles = { [weak self] in self?.toggleFilesPanel() }
+        overlay.onTogglePageMenu = { [weak self] in self?.togglePageMenu() }
         self.overlay = overlay
         overlay.setFpsTitle(fpsTitle())
         view.addSubview(overlay)
@@ -234,6 +251,7 @@ final class GameViewController: UIViewController {
         if panel.isHidden {
             closeTypePanel()
             closeFilesPanel()
+            closePageMenu()
             layoutSteamPanel()
             panel.prepareToShow()
             panel.isHidden = false
@@ -250,6 +268,7 @@ final class GameViewController: UIViewController {
             // Only one floating panel at a time keeps the game clear.
             steamPanel?.isHidden = true
             filesPanel?.isHidden = true
+            closePageMenu()
             view.endEditing(true)
             panel.place(in: view.bounds, safeInsets: view.safeAreaInsets)
             panel.open()
@@ -291,6 +310,7 @@ final class GameViewController: UIViewController {
             // Only one floating panel at a time keeps the game clear.
             closeTypePanel()
             steamPanel?.isHidden = true
+            closePageMenu()
             view.endEditing(true)
             panel.place(in: view.bounds, safeInsets: view.safeAreaInsets)
             panel.setBusy(false)
@@ -308,6 +328,35 @@ final class GameViewController: UIViewController {
         panel.setMessage(nil, error: false)
         panel.isHidden = true
         view.endEditing(true)
+    }
+
+    /// Closes the page's own settings drawer (graphics, sound, stats, pause).
+    private func closePageMenu() {
+        evaluateTouch("""
+        (function () {
+          var d = document.getElementById('controlsDrawer');
+          var b = document.getElementById('menuBackdrop');
+          if (d) d.classList.remove('open');
+          if (b) b.classList.remove('open');
+        })();
+        """)
+    }
+
+    /// Opens or closes the page's settings drawer from our "More" pill.
+    private func togglePageMenu() {
+        closeTypePanel()
+        closeFilesPanel()
+        steamPanel?.isHidden = true
+        view.endEditing(true)
+        evaluateTouch("""
+        (function () {
+          var d = document.getElementById('controlsDrawer');
+          var b = document.getElementById('menuBackdrop');
+          var open = d ? !d.classList.contains('open') : false;
+          if (d) d.classList.toggle('open', open);
+          if (b) b.classList.toggle('open', open);
+        })();
+        """)
     }
 
     private func refreshFilesList() {

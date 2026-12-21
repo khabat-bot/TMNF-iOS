@@ -21,12 +21,16 @@ servers and game servers.
     serves the bundled `Web/` folder and, when picked natively, the setup exe
     with HTTP byte ranges.
   - `TouchControlsView.swift` - transparent touch overlay: steer left/right,
-    GAS, BRAKE, menu keys (arrows, Enter, Esc), plus "Setup file",
-    "Hide keys" / "Show keys", "FPS", "Pointer: Pad / Touch" and "Edit"
-    buttons. The "Setup file", "Hide keys" / "Show keys", "FPS",
-    "Pointer: Pad / Touch", "Edit", "Steam", "Type" and "Files" buttons live in one floating menu bar.
-    Drag the bar anywhere on the screen, or tap "▾" to collapse it to a small
-    "☰" handle; tap the handle to open it again. The bar position
+    GAS, BRAKE, menu keys (arrows, Enter, Esc), plus "Setup",
+    "Hide keys" / "Show keys", "FPS", "Cursor" / "Touch", "More" and "Edit"
+    buttons. The "Setup", "Hide keys" / "Show keys", "FPS",
+    "Cursor" / "Touch", "More", "Edit", "Steam", "Type" and "Files" buttons
+    live in one floating menu bar. It is the only menu bar: the page's own
+    header is hidden, and the "More" pill opens the page's settings drawer
+    (resolution, quality, antialiasing, Sound, Advanced Stats, Pause).
+    Drag the bar anywhere on the screen, or tap the chevron to collapse it to
+    a small handle with a menu icon; tap the handle to open it again. The
+    icons are SF Symbols, centered on both axes. The bar position
     (`menuBarCx`, `menuBarCy`) and the collapsed state (`menuBarCollapsed`) are
     saved in `UserDefaults`. Every game button can be moved, resized, made
     more transparent, added
@@ -109,7 +113,11 @@ servers and game servers.
     (for example `F2`, `KeyG`, `Digit5`). It also adds `window.__tmnfType`
     (`text(s)` types each character as keydown + keyup with the right
     `code`, `key`, `keyCode` and `shiftKey`; `key(name)` sends Enter, Tab,
-    Backspace, ArrowLeft or ArrowRight), used by the Type panel.
+    Backspace, ArrowLeft or ArrowRight), used by the Type panel. It also
+    adds `window.__tmnfCursorClick(x, y)` for cursor mode: if a page element
+    (button, link, select, input) is under the cursor point, it clicks that
+    element in the page (a select moves to its next option and sends
+    `change`); otherwise it sends a normal game mouse click.
 - `patches/web-ios-hooks.patch` - the only change to the upstream port:
   - `main.js` exposes `window.__tmnfNativeImport()`.
   - `main.js` adds the frame rate limit (`30`, `60`, `90`, `120`, uncapped),
@@ -146,17 +154,21 @@ servers and game servers.
    held while the finger is down.
 4. Pointer (mouse in the game menus): the WKWebView scroll view does not
    scroll or delay touches.
-   - "Pointer: Pad" (default): the game area works like a laptop trackpad.
-     Drag a finger to move a visible arrow cursor by a relative delta (the
-     same pixel speed as a desktop mouse). Tap the game area to send a left
-     click at the cursor. For a mouse drag, press and hold on the game area
+   - "Cursor" (default, Pointer: Pad): the game area works like a laptop
+     trackpad. Drag a finger to move a visible arrow cursor by a relative
+     delta (the same pixel speed as a desktop mouse). A short tap sends a
+     left click at the cursor: over the page's own buttons, links and selects
+     it clicks the page element (so the web UI works in cursor mode too);
+     over the game it sends the game mouse click as before. For a mouse
+     drag, press and hold on the game area
      for 0.45 s (a short tap on a second press also works), then slide the
      finger to move the cursor with the mouse button held down; lift the
      finger to release the button. The cursor hides 1.2 s after the last
      touch.
-   - "Pointer: Touch": touches that miss the buttons reach the page's own
-     canvas touch handler, which maps the touch point to the canvas pixel
-     and sends a left-button press at that point.
+   - "Touch" (Pointer: Touch): touches that miss the buttons reach the page
+     itself (real DOM touches, so page buttons open directly), and on the
+     canvas the page's own touch handler maps the touch point to the canvas
+     pixel and sends a left-button press at that point.
    Touch end, touch cancel, blur and page hide always send the button release.
 5. Edit mode ("Edit" pill): drag a button to move it, pinch it or use the
    sliders to change size and opacity, switch "Tap" on or off, delete the

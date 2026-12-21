@@ -286,10 +286,11 @@ final class TouchControlsView: UIView {
     var onPointerMove: ((CGPoint) -> Void)?
     var onPointerDown: (() -> Void)?
     var onPointerUp: (() -> Void)?
-    var onPointerClick: (() -> Void)?
+    var onPointerClick: ((CGPoint) -> Void)?
     var onToggleSteam: (() -> Void)?
     var onToggleType: (() -> Void)?
     var onToggleFiles: (() -> Void)?
+    var onTogglePageMenu: (() -> Void)?
 
     private var specs: [ControlButtonSpec] = []
     private var buttons: [String: KeyButton] = [:]
@@ -299,10 +300,11 @@ final class TouchControlsView: UIView {
     private var pinchBaseSize: CGFloat = 0
     private(set) var pointerMode: PointerMode = PointerMode.load()
 
-    private let setupButton = TouchControlsView.makePill("Setup file")
+    private let setupButton = TouchControlsView.makePill("Setup")
     private let keysButton = TouchControlsView.makePill("Hide keys")
     private let fpsButton = TouchControlsView.makePill("FPS: 60")
-    private let pointerButton = TouchControlsView.makePill("Pointer: Pad")
+    private let pointerButton = TouchControlsView.makePill("Cursor")
+    private let moreButton = TouchControlsView.makePill("More")
     private let editButton = TouchControlsView.makePill("Edit")
     private let steamButton = TouchControlsView.makePill("Steam")
     private let typeButton = TouchControlsView.makePill("Type")
@@ -311,14 +313,14 @@ final class TouchControlsView: UIView {
     // dragged anywhere on the screen, collapsed to a small handle, and its
     // position and collapsed state are saved.
     private let menuBar = UIView()
-    private let collapseButton = TouchControlsView.makePill("▾")
-    private let expandButton = TouchControlsView.makePill("☰")
+    private let collapseButton = TouchControlsView.makePill("")
+    private let expandButton = TouchControlsView.makePill("")
     private let menuGrip = UILabel()
     private var menuCollapsed = false
     private var menuCenterFraction: CGPoint?
     private let cursorView = PointerCursorView(frame: .zero)
 
-    private static let menuPillWidths: [CGFloat] = [84, 88, 104, 92, 56, 56, 48, 48]
+    private static let menuPillWidths: [CGFloat] = [52, 78, 100, 62, 50, 46, 52, 46, 46]
     private static let menuGripWidth: CGFloat = 12
     private static let menuCollapseWidth: CGFloat = 30
     private static let menuGap: CGFloat = 5
@@ -774,7 +776,7 @@ final class TouchControlsView: UIView {
         if !moved && duration < 0.45 {
             // A short tap without movement is a left click at the cursor.
             showCursor()
-            onPointerClick?()
+            onPointerClick?(cursorPoint)
             padTapTime = touch.timestamp
         }
         scheduleCursorHide(after: 1.2)
@@ -809,7 +811,7 @@ final class TouchControlsView: UIView {
     }
 
     private func updatePointerUI() {
-        pointerButton.setTitle(pointerMode == .pad ? "Pointer: Pad" : "Pointer: Touch", for: .normal)
+        pointerButton.setTitle(pointerMode == .pad ? "Cursor" : "Touch", for: .normal)
         if pointerMode != .pad { hideCursor() }
     }
 
@@ -875,6 +877,10 @@ final class TouchControlsView: UIView {
         pointerMode.save()
         cancelPointerPress()
         updatePointerUI()
+    }
+
+    @objc private func handleMoreTap() {
+        onTogglePageMenu?()
     }
 
     // MARK: - Layout
@@ -943,12 +949,19 @@ final class TouchControlsView: UIView {
         menuGrip.isUserInteractionEnabled = false
         menuGrip.translatesAutoresizingMaskIntoConstraints = false
 
-        collapseButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold)
-        expandButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .bold)
+        // Symbols instead of text glyphs, so the icon is centered on both axes.
+        let chevron = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold))
+        collapseButton.setImage(chevron, for: .normal)
+        collapseButton.tintColor = .white
+        collapseButton.accessibilityLabel = "Collapse menu"
+        let menuIcon = UIImage(systemName: "line.3.horizontal", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .bold))
+        expandButton.setImage(menuIcon, for: .normal)
+        expandButton.tintColor = .white
+        expandButton.accessibilityLabel = "Show menu"
         expandButton.backgroundColor = UIColor(white: 0.04, alpha: 0.72)
         expandButton.layer.borderColor = UIColor(white: 1, alpha: 0.28).cgColor
 
-        let pills = [setupButton, keysButton, fpsButton, pointerButton, editButton, steamButton, typeButton, filesButton, collapseButton]
+        let pills = [setupButton, keysButton, fpsButton, pointerButton, moreButton, editButton, steamButton, typeButton, filesButton, collapseButton]
         let widths = Self.menuPillWidths + [Self.menuCollapseWidth]
         for pill in pills {
             pill.translatesAutoresizingMaskIntoConstraints = false
@@ -959,7 +972,7 @@ final class TouchControlsView: UIView {
         }
         menuGrip.widthAnchor.constraint(equalToConstant: Self.menuGripWidth).isActive = true
 
-        let stack = UIStackView(arrangedSubviews: [menuGrip, setupButton, keysButton, fpsButton, pointerButton, editButton, steamButton, typeButton, filesButton, collapseButton])
+        let stack = UIStackView(arrangedSubviews: [menuGrip, setupButton, keysButton, fpsButton, pointerButton, moreButton, editButton, steamButton, typeButton, filesButton, collapseButton])
         stack.axis = .horizontal
         stack.alignment = .center
         stack.spacing = Self.menuGap
@@ -976,6 +989,7 @@ final class TouchControlsView: UIView {
         keysButton.addTarget(self, action: #selector(handleKeysTap), for: .touchUpInside)
         fpsButton.addTarget(self, action: #selector(handleFpsTap), for: .touchUpInside)
         pointerButton.addTarget(self, action: #selector(handlePointerTap), for: .touchUpInside)
+        moreButton.addTarget(self, action: #selector(handleMoreTap), for: .touchUpInside)
         editButton.addTarget(self, action: #selector(handleEditTap), for: .touchUpInside)
         steamButton.addTarget(self, action: #selector(handleSteamTap), for: .touchUpInside)
         typeButton.addTarget(self, action: #selector(handleTypeTap), for: .touchUpInside)
@@ -1086,6 +1100,10 @@ final class TouchControlsView: UIView {
         button.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
         button.titleLabel?.adjustsFontSizeToFitWidth = true
         button.titleLabel?.minimumScaleFactor = 0.7
+        button.titleLabel?.textAlignment = .center
+        button.contentHorizontalAlignment = .center
+        button.contentVerticalAlignment = .center
+        button.imageView?.contentMode = .center
         button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
         button.backgroundColor = UIColor(white: 0.04, alpha: 0.55)
         button.layer.cornerRadius = 9

@@ -136,6 +136,53 @@ enum KeyBridge {
           key: function (name) { tapSpecial(name); }
         };
       })();
+
+      // Native cursor tap at a view point (CSS pixels): if a page element
+      // (button, link, select, input...) is under the point, click it in the
+      // page. Otherwise send a normal game mouse click at the cursor, so
+      // in-game clicking works as before. Used by the cursor (Pad) mode.
+      window.__tmnfCursorClick = function (clientX, clientY) {
+        var el = null;
+        try { el = document.elementFromPoint(clientX, clientY); } catch (e) {}
+        if (el) {
+          var tag = String(el.tagName || '').toUpperCase();
+          if (tag === 'BODY' || tag === 'HTML' || el.id === 'stage' || el.id === 'glCanvas') el = null;
+        }
+        if (el) {
+          var sel = el.closest ? el.closest('select') : null;
+          if (sel) {
+            // iOS does not open a native select from a script click, so a tap
+            // moves to the next option (and sends the change event).
+            if (sel.options && sel.options.length > 0) {
+              sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length;
+              sel.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            return 'page';
+          }
+          var inp = el.closest ? el.closest('input, textarea') : null;
+          if (inp) {
+            try { inp.focus(); } catch (e2) {}
+            if (inp.type === 'checkbox' || inp.type === 'radio' || inp.type === 'file') {
+              try { inp.click(); } catch (e3) {}
+            }
+            return 'page';
+          }
+          var link = el.closest ? el.closest('a') : null;
+          if (link) {
+            try { link.click(); } catch (e4) {}
+            return 'page';
+          }
+          var btn = el.closest ? el.closest('button, [role="button"]') : null;
+          if (btn) {
+            if (!btn.disabled) { try { btn.click(); } catch (e5) {} }
+            return 'page';
+          }
+          try { el.click(); } catch (e6) {}
+          return 'page';
+        }
+        if (window.__tmnfPointer) window.__tmnfPointer.click();
+        return 'game';
+      };
     })();
     """
 }
