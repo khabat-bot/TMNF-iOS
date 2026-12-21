@@ -1,0 +1,62 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare Web/ (upstream port + iOS patch)
+        run: bash scripts/sync_web.sh
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (no code signing)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project TMNF.xcodeproj \
+            -scheme TMNF \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Check app bundle
+        run: |
+          set -euo pipefail
+          APP=build/Build/Products/Release-iphoneos/TMNF.app
+          test -x "$APP/TMNF"
+          test -f "$APP/Web/index.html"
+          test -f "$APP/Web/main.js"
+          test -f "$APP/Web/wasm/x86_core.wasm"
+          test -f "$APP/Web/wasm/lzma_dec.wasm"
+          test -f "$APP/Web/src/runtime/import_worker.js"
+          test -f "$APP/Web/src/runtime/x86_jit.js"
+          plutil -lint "$APP/Info.plist"
+          echo "Web files in bundle: $(find "$APP/Web" -type f | wc -l)"
+
+      - name: Package IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/TMNF.app Payload/
+          zip -qry TMNF.ipa Payload
+          unzip -l TMNF.ipa | tail -3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TMNF-unsigned-ipa
+          path: TMNF.ipa
