@@ -104,7 +104,7 @@ final class SteamPanelView: UIView, UITextFieldDelegate {
 
         SteamPanelView.styleField(guardField, placeholder: "Guard code")
         guardField.textContentType = .oneTimeCode
-        guardField.autocapitalizationType = .characters
+        guardField.autocapitalizationType = .allCharacters
         guardField.returnKeyType = .go
         guardField.font = .monospacedSystemFont(ofSize: 13, weight: .semibold)
         guardField.delegate = self
