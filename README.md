@@ -24,7 +24,7 @@ servers and game servers.
     GAS, BRAKE, menu keys (arrows, Enter, Esc), plus "Setup file",
     "Hide keys" / "Show keys", "FPS", "Pointer: Pad / Touch" and "Edit"
     buttons. The "Setup file", "Hide keys" / "Show keys", "FPS",
-    "Pointer: Pad / Touch" and "Edit" buttons live in one floating menu bar.
+    "Pointer: Pad / Touch", "Edit" and "Steam" buttons live in one floating menu bar.
     Drag the bar anywhere on the screen, or tap "▾" to collapse it to a small
     "☰" handle; tap the handle to open it again. The bar position
     (`menuBarCx`, `menuBarCy`) and the collapsed state (`menuBarCollapsed`) are
@@ -42,6 +42,24 @@ servers and game servers.
     the real port. The page URL gets it as the `relay` parameter
     (`http://127.0.0.1:<port>`), so the page sets up online play itself.
   - `TMNF-Bridging-Header.h` - imports the relay C header into Swift.
+  - `SteamPresence.swift` - Steam "playing TMNF" presence. It signs in with the
+    SwiftSteam code, sends `CMsgClientGamesPlayed` (EMsg 742) for app 11020
+    (`TrackMania Nations Forever`) to Steam while the game runs and the
+    "Show me playing TMNF" switch is on, and sends an empty
+    `CMsgClientGamesPlayed` (plus a clean logoff) when the game stops, the
+    switch is turned off, the user signs out or the app goes to the
+    background. The switch is saved in `UserDefaults` (`steamPresenceEnabled`).
+    Errors are shown only in the Steam panel; the game keeps running.
+  - `SteamPanelView.swift` - small floating UIKit panel opened from the
+    "Steam" pill: account and password fields (or a QR code), the Steam Guard
+    code field, the "Show me playing TMNF" switch, sign out, and the current
+    status (signed in as X, playing / not playing). Fits in phone landscape.
+  - `SteamCredentialStore.swift` - keeps the optional saved password in the
+    iOS Keychain only (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`). The
+    password is never written to files, `UserDefaults` or logs.
+  - `SwiftSteam/` - Steam sign-in and CM connection code from Madeira (see
+    "License and third-party code" below): `Auth/`, `Core/`, `Helpers/`,
+    `Proto/`, `SteamSignIn.swift`.
 - `Relay/`
   - `tmnf_relay_ios.c` / `.h` - small wrapper that compiles the unmodified
     upstream `src/relay/tmnf_relay.c` (its `main` renamed) and gives the app
@@ -149,6 +167,50 @@ servers and game servers.
      that saved URL is used for the next launch without the param, see below.
    - The relay starts with the screen and stops in `deinit` and on app
      return, `relay.start()` restarts it if needed. The UI is never blocked.
+9. Steam "playing" presence ("Steam" pill in the menu bar):
+   - The panel signs in to Steam with a separate (alt) Steam account that has
+     TrackMania Nations Forever (app 11020, free) in its library. It uses the
+     Steam Web API over HTTPS: account name + password (RSA-encrypted, sent
+     only to Steam) plus a Steam Guard code, or a QR code scanned with the
+     Steam app. The refresh token lives in the Keychain; the password is kept
+     only in the Keychain when "Save password" is on.
+   - While the game runs and "Show me playing TMNF" is on, the app opens a
+     Steam CM WebSocket and sends `CMsgClientGamesPlayed` with app id 11020.
+     Steam friends then see TrackMania Nations Forever as playing.
+   - When the user leaves the game, turns the switch off, signs out or sends
+     the app to the background, the app sends an empty
+     `CMsgClientGamesPlayed` and logs off the CM session.
+   - The connection is a small 1 s main-thread check plus background Tasks;
+     it never blocks the game. If Steam is unreachable or sign-in fails, the
+     panel shows a short message and the game keeps running. Not signed in is
+     a normal state: the game works the same.
+
+## License and third-party code
+
+The app's `App/SwiftSteam/` folder includes code from
+[Madeira](https://github.com/willfaust/Madeira) (SwiftSteam: `Auth/`, `Core/`,
+`Helpers/`, `Proto/`, `SteamSignIn.swift`, copyright 2026 Jfishin and 125hz).
+That code is licensed under **GPL-3.0-or-later**; the license text is in
+`App/SwiftSteam/LICENSE-GPL-3.0.txt`, and Madeira's additional permission is in
+`App/SwiftSteam/LICENSE-EXCEPTION.md`. The file headers keep the original
+GPL-3.0-or-later notice. With this change the app source includes GPL-3.0
+code from Madeira.
+
+Changes made to the copied Madeira files for TMNF-iOS:
+
+- `Core/SteamSession.swift`: removed the `@Observable` macro (iOS 17 only) and
+  the SteamLANPeer relayed-packet hook (not used here).
+- `Helpers/SteamLog.swift`: uses `NSLog` and `TMNF_STEAM_TRACE=1` instead of
+  Madeira's `LogStore` and `madeira.cfg`.
+- `SteamSignIn.swift`: trimmed to the stored sign-in helpers; the SwiftUI
+  sign-in sheet is replaced by `App/SteamPanelView.swift`.
+- `Auth/SteamTokenStore.swift`: the Keychain service name is
+  `com.khabat.tmnf.steam.tokens`.
+- `Core/SteamProtocol.swift`: added the `clientGamesPlayed` EMsg (742).
+
+The relay code (`Relay/`) wraps the upstream
+[rstreefland/tmnf-wasm](https://github.com/rstreefland/tmnf-wasm) relay and
+mbedTLS 2.28.9, which are fetched at build time and keep their own licenses.
 
 ## Build and run
 

@@ -11,6 +11,9 @@ final class GameViewController: UIViewController {
     private var serverPort: Int = 0
     /// In-app online relay on 127.0.0.1 (for multiplayer, no computer helper).
     private let relay = RelayServer()
+    /// Optional Steam "playing TMNF" presence (SwiftSteam from Madeira).
+    private let steam = SteamPresenceController()
+    private var steamPanel: SteamPanelView!
 
     private var gameStarted = false
     private var keysVisible = true
@@ -125,9 +128,19 @@ final class GameViewController: UIViewController {
         overlay.onPointerClick = { [weak self] in
             self?.evaluateTouch("window.__tmnfPointer && window.__tmnfPointer.click();")
         }
+        overlay.onToggleSteam = { [weak self] in self?.toggleSteamPanel() }
         self.overlay = overlay
         overlay.setFpsTitle(fpsTitle())
         view.addSubview(overlay)
+
+        let panel = SteamPanelView(controller: steam)
+        panel.onClose = { [weak self] in
+            self?.steamPanel.isHidden = true
+            self?.view.endEditing(true)
+        }
+        panel.isHidden = true
+        steamPanel = panel
+        view.addSubview(panel)
 
         // Start the in-app relay before loading the page, so its URL can be
         // passed in the `relay` parameter and online play works at once.
@@ -156,6 +169,31 @@ final class GameViewController: UIViewController {
         super.viewDidLayoutSubviews()
         webView?.frame = view.bounds
         overlay?.frame = view.bounds
+        layoutSteamPanel()
+    }
+
+    private func layoutSteamPanel() {
+        guard let panel = steamPanel else { return }
+        let ins = view.safeAreaInsets
+        let width = min(max(320, view.bounds.width - 24), 620)
+        panel.frame = CGRect(
+            x: (view.bounds.width - width) / 2,
+            y: ins.top + 6,
+            width: width,
+            height: SteamPanelView.preferredHeight
+        )
+    }
+
+    private func toggleSteamPanel() {
+        guard let panel = steamPanel else { return }
+        if panel.isHidden {
+            layoutSteamPanel()
+            panel.prepareToShow()
+            panel.isHidden = false
+        } else {
+            panel.isHidden = true
+            view.endEditing(true)
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -216,6 +254,8 @@ final class GameViewController: UIViewController {
             self.gameStarted = started
             if started { self.manualShow = false }
             self.updateControlsVisibility()
+            // Show TMNF as "playing" on Steam while the game runs (if signed in).
+            self.steam.setGameRunning(started)
         }
     }
 
@@ -277,6 +317,7 @@ final class GameViewController: UIViewController {
     @objc private func appWillResignActive() {
         releaseAllKeys()
         pointerRelease()
+        steam.setAppActive(false)
         evaluateTouch("window.__tmnfTouch && window.__tmnfTouch.releaseAll();")
     }
 
@@ -373,6 +414,7 @@ final class GameViewController: UIViewController {
     @objc private func appDidBecomeActive() {
         server.ensureRunning()
         relay.start()
+        steam.setAppActive(true)
         evaluateTouch("window.__tmnfTouch && window.__tmnfTouch.releaseAll();")
     }
 
@@ -453,6 +495,7 @@ extension GameViewController: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         releaseAllKeys()
         gameStarted = false
+        steam.setGameRunning(false)
         updateControlsVisibility()
         webView.reload()
     }
