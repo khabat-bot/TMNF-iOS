@@ -16,6 +16,11 @@ final class GameViewController: UIViewController {
     private var steamPanel: SteamPanelView!
     /// Native text input panel for the game's own text boxes ("Type" pill).
     private var typePanel: TypePanelView!
+    /// Car skins / mods / GameData files panel ("Files" pill).
+    private var filesPanel: FilesPanelView!
+    private var addonPickerActive = false
+    private var pendingAddonKind = "skin"
+    private var pendingAddonOverride = ""
 
     private var gameStarted = false
     private var keysVisible = true
@@ -62,6 +67,7 @@ final class GameViewController: UIViewController {
 
         let userContent = WKUserContentController()
         userContent.addUserScript(WKUserScript(source: KeyBridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        userContent.addUserScript(WKUserScript(source: AddonBridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
 
         let config = WKWebViewConfiguration()
         // Let requestAnimationFrame run above 60 Hz on ProMotion phones.
@@ -132,6 +138,7 @@ final class GameViewController: UIViewController {
         }
         overlay.onToggleSteam = { [weak self] in self?.toggleSteamPanel() }
         overlay.onToggleType = { [weak self] in self?.toggleTypePanel() }
+        overlay.onToggleFiles = { [weak self] in self?.toggleFilesPanel() }
         self.overlay = overlay
         overlay.setFpsTitle(fpsTitle())
         view.addSubview(overlay)
@@ -158,6 +165,18 @@ final class GameViewController: UIViewController {
         }
         typePanel = typer
         view.addSubview(typer)
+
+        let files = FilesPanelView(frame: .zero)
+        files.isHidden = true
+        files.onClose = { [weak self] in self?.closeFilesPanel() }
+        files.onImport = { [weak self] kind, overridePath in
+            self?.pickAddonFile(kind: kind, overridePath: overridePath)
+        }
+        files.onRemove = { [weak self] id in
+            self?.removeAddon(id: id)
+        }
+        filesPanel = files
+        view.addSubview(files)
 
         // A tap outside the Type panel closes the iPhone keyboard.
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleOutsideTap(_:)))
@@ -195,6 +214,7 @@ final class GameViewController: UIViewController {
         overlay?.frame = view.bounds
         layoutSteamPanel()
         typePanel?.place(in: view.bounds, safeInsets: view.safeAreaInsets)
+        filesPanel?.place(in: view.bounds, safeInsets: view.safeAreaInsets)
     }
 
     private func layoutSteamPanel() {
@@ -213,6 +233,7 @@ final class GameViewController: UIViewController {
         guard let panel = steamPanel else { return }
         if panel.isHidden {
             closeTypePanel()
+            closeFilesPanel()
             layoutSteamPanel()
             panel.prepareToShow()
             panel.isHidden = false
@@ -228,6 +249,7 @@ final class GameViewController: UIViewController {
         if panel.isHidden {
             // Only one floating panel at a time keeps the game clear.
             steamPanel?.isHidden = true
+            filesPanel?.isHidden = true
             view.endEditing(true)
             panel.place(in: view.bounds, safeInsets: view.safeAreaInsets)
             panel.open()
@@ -252,10 +274,181 @@ final class GameViewController: UIViewController {
     }
 
     @objc private func handleOutsideTap(_ gesture: UITapGestureRecognizer) {
-        guard let panel = typePanel, !panel.isHidden, panel.isKeyboardVisible else { return }
         let point = gesture.location(in: view)
-        if panel.frame.contains(point) { return }
-        panel.dismissKeyboard()
+        if let panel = typePanel, !panel.isHidden, panel.isKeyboardVisible, !panel.frame.contains(point) {
+            panel.dismissKeyboard()
+        }
+        if let panel = filesPanel, !panel.isHidden, !panel.frame.contains(point) {
+            view.endEditing(true)
+        }
+    }
+
+    // MARK: - Files & Mods panel
+
+    private func toggleFilesPanel() {
+        guard let panel = filesPanel else { return }
+        if panel.isHidden {
+            // Only one floating panel at a time keeps the game clear.
+            closeTypePanel()
+            steamPanel?.isHidden = true
+            view.endEditing(true)
+            panel.place(in: view.bounds, safeInsets: view.safeAreaInsets)
+            panel.setBusy(false)
+            panel.setMessage(nil, error: false)
+            panel.isHidden = false
+            refreshFilesList()
+        } else {
+            closeFilesPanel()
+        }
+    }
+
+    private func closeFilesPanel() {
+        guard let panel = filesPanel else { return }
+        panel.setBusy(false)
+        panel.setMessage(nil, error: false)
+        panel.isHidden = true
+        view.endEditing(true)
+    }
+
+    private func refreshFilesList() {
+        guard webView != nil else { return }
+        let js = """
+        if (!window.__tmnfFiles) return JSON.stringify({ok:false, installed:false, addons:[]});
+        return await window.__tmnfFiles.list();
+        """
+        webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { [weak self] result in
+            guard let self = self, case .success(let value) = result, let text = value as? String,
+                  let obj = Self.parseJSONObject(text), let raw = obj["addons"] as? [[String: Any]] else { return }
+            let items: [FilesPanelView.Item] = raw.compactMap { dict in
+                guard let id = dict["id"] as? String, let name = dict["name"] as? String else { return nil }
+                let rel = (dict["relPath"] as? String) ?? ""
+                let replaced = (dict["replaced"] as? Bool) ?? ((dict["replaced"] as? NSNumber)?.boolValue ?? false)
+                let kind = (dict["kind"] as? String) ?? "skin"
+                let tag: String
+                switch kind {
+                case "mod": tag = "Mod"
+                case "override": tag = "GameData override"
+                default: tag = "Car skin"
+                }
+                let detail = replaced ? "\(tag) · \(rel) · original backed up" : "\(tag) · \(rel)"
+                return FilesPanelView.Item(id: id, name: name, detail: detail)
+            }
+            self.filesPanel.setItems(items)
+        }
+    }
+
+    private func pickAddonFile(kind: String, overridePath: String) {
+        guard !filesPanel.isHidden else { return }
+        releaseAllKeys()
+        addonPickerActive = true
+        pendingAddonKind = kind
+        pendingAddonOverride = overridePath
+        view.endEditing(true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.zip], asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        present(picker, animated: true)
+    }
+
+    private func handleAddonPicked(_ url: URL?) {
+        guard let url = url else { return }
+        view.endEditing(true)
+        let originalName = url.lastPathComponent
+        guard originalName.lowercased().hasSuffix(".zip") else {
+            filesPanel.setMessage("Only .zip files can be imported. Code plugins (.asi, .dll) do not work.", error: true)
+            return
+        }
+        // Guess the target: a zip with "mod" in the name goes to the Mod folder
+        // (unless the user picked another folder). Everything else stays as picked.
+        var kind = pendingAddonKind
+        let overridePath = pendingAddonOverride
+        if kind == "skin", originalName.lowercased().contains("mod") {
+            kind = "mod"
+        }
+        filesPanel.setKind(kind)
+        let fm = FileManager.default
+        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let staging = docs.appendingPathComponent("AddonStaging", isDirectory: true)
+        do {
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            let safeName = originalName
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: ":", with: "_")
+            let dest = staging.appendingPathComponent(safeName.isEmpty ? "addon.zip" : safeName)
+            try? fm.removeItem(at: dest)
+            try fm.copyItem(at: url, to: dest)
+            server.setNativeAddon(dest)
+            filesPanel.setBusy(true)
+            filesPanel.setMessage(nil, error: false)
+            let addonURL = "http://127.0.0.1:\(serverPort)/__addon__"
+            let js = """
+            if (!window.__tmnfFiles) return JSON.stringify({ok:false,message:'Open the game page first.'});
+            return await window.__tmnfFiles.install(url, name, kind, overridePath);
+            """
+            let args: [String: Any] = [
+                "url": addonURL,
+                "name": originalName,
+                "kind": kind,
+                "overridePath": overridePath
+            ]
+            webView.callAsyncJavaScript(js, arguments: args, in: nil, in: .page) { [weak self] result in
+                guard let self = self else { return }
+                self.server.setNativeAddon(nil)
+                try? fm.removeItem(at: dest)
+                self.filesPanel.setBusy(false)
+                switch result {
+                case .success(let value):
+                    let obj = Self.parseJSONObject((value as? String) ?? "")
+                    let ok = (obj?["ok"] as? Bool) ?? ((obj?["ok"] as? NSNumber)?.boolValue ?? false)
+                    let message = (obj?["message"] as? String) ?? "The import failed."
+                    self.filesPanel.setMessage(message, error: !ok)
+                case .failure(let error):
+                    self.filesPanel.setMessage(Self.describeError(error), error: true)
+                }
+                self.refreshFilesList()
+            }
+        } catch {
+            filesPanel.setMessage("Could not read the picked file.", error: true)
+        }
+    }
+
+    private func removeAddon(id: String) {
+        guard webView != nil, !id.isEmpty else { return }
+        filesPanel.setBusy(true)
+        filesPanel.setMessage(nil, error: false)
+        let js = """
+        if (!window.__tmnfFiles) return JSON.stringify({ok:false,message:'Open the game page first.'});
+        return await window.__tmnfFiles.remove(id);
+        """
+        webView.callAsyncJavaScript(js, arguments: ["id": id], in: nil, in: .page) { [weak self] result in
+            guard let self = self else { return }
+            self.filesPanel.setBusy(false)
+            switch result {
+            case .success(let value):
+                let obj = Self.parseJSONObject((value as? String) ?? "")
+                let ok = (obj?["ok"] as? Bool) ?? ((obj?["ok"] as? NSNumber)?.boolValue ?? false)
+                let message = (obj?["message"] as? String) ?? "The remove failed."
+                self.filesPanel.setMessage(message, error: !ok)
+            case .failure(let error):
+                self.filesPanel.setMessage(Self.describeError(error), error: true)
+            }
+            self.refreshFilesList()
+        }
+    }
+
+    private static func parseJSONObject(_ text: String) -> [String: Any]? {
+        guard let data = text.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return obj
+    }
+
+    private static func describeError(_ error: Error) -> String {
+        let ns = error as NSError
+        if let message = ns.userInfo["WKJavaScriptExceptionMessage"] as? String, !message.isEmpty {
+            return message
+        }
+        return error.localizedDescription
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -487,6 +680,7 @@ final class GameViewController: UIViewController {
 
     private func pickSetupFile() {
         releaseAllKeys()
+        addonPickerActive = false
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item, .data], asCopy: false)
         picker.delegate = self
         picker.allowsMultipleSelection = false
@@ -562,6 +756,7 @@ extension GameViewController: WKNavigationDelegate {
         gameStarted = false
         steam.setGameRunning(false)
         closeTypePanel()
+        closeFilesPanel()
         updateControlsVisibility()
         webView.reload()
     }
@@ -591,6 +786,11 @@ extension GameViewController: WKUIDelegate {
 
 extension GameViewController: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if addonPickerActive {
+            addonPickerActive = false
+            handleAddonPicked(urls.first)
+            return
+        }
         guard let url = urls.first else { return }
 
         endExeAccess()
@@ -604,7 +804,7 @@ extension GameViewController: UIDocumentPickerDelegate {
             case .success:
                 break
             case .failure(let error):
-                self.showAlert(title: "Setup file not imported", message: self.describe(error))
+                self.showAlert(title: "Setup file not imported", message: Self.describeError(error))
             }
             // The import worker has finished reading the file.
             self.server.setNativeExe(nil)
@@ -614,16 +814,12 @@ extension GameViewController: UIDocumentPickerDelegate {
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        if addonPickerActive {
+            addonPickerActive = false
+            return
+        }
         server.setNativeExe(nil)
         endExeAccess()
         exeURL = nil
-    }
-
-    private func describe(_ error: Error) -> String {
-        let ns = error as NSError
-        if let message = ns.userInfo["WKJavaScriptExceptionMessage"] as? String, !message.isEmpty {
-            return message
-        }
-        return error.localizedDescription
     }
 }

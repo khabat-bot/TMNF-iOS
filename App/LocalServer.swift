@@ -13,6 +13,10 @@ final class LocalServer {
         let size: Int64
     }
 
+    private struct NativeAddonInfo: Encodable {
+        let name: String
+    }
+
     private static let preferredPorts = [8787, 8788, 8789, 8790]
 
     private let webRoot: URL
@@ -22,6 +26,7 @@ final class LocalServer {
 
     private var listenFD: Int32 = -1
     private var exeURL: URL?
+    private var addonURL: URL?
     private(set) var port: Int = 0
 
     init(webRoot: URL) {
@@ -40,6 +45,20 @@ final class LocalServer {
         stateLock.lock()
         defer { stateLock.unlock() }
         return exeURL
+    }
+
+    // MARK: - Native add-on file (car skin / mod .zip)
+
+    func setNativeAddon(_ url: URL?) {
+        stateLock.lock()
+        addonURL = url
+        stateLock.unlock()
+    }
+
+    private func currentAddon() -> URL? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return addonURL
     }
 
     // MARK: - Lifecycle
@@ -224,6 +243,26 @@ final class LocalServer {
                 return
             }
             serveFile(cfd, url: exe, contentType: "application/octet-stream", rangeHeader: rangeHeader, headOnly: headOnly)
+            return
+        }
+
+        // Native-picked add-on .zip, read by the add-on worker.
+        if path == "/__addon__/info" {
+            guard let addon = currentAddon() else {
+                sendError(cfd, status: 404, reason: "Not Found")
+                return
+            }
+            let info = NativeAddonInfo(name: addon.lastPathComponent)
+            let body = (try? JSONEncoder().encode(info)) ?? Data("{}".utf8)
+            sendRaw(cfd, status: 200, reason: "OK", contentType: "application/json", body: body, headOnly: headOnly, cache: "no-store")
+            return
+        }
+        if path == "/__addon__" {
+            guard let addon = currentAddon() else {
+                sendError(cfd, status: 404, reason: "Not Found")
+                return
+            }
+            serveFile(cfd, url: addon, contentType: "application/zip", rangeHeader: rangeHeader, headOnly: headOnly)
             return
         }
 

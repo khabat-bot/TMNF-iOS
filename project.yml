@@ -19,6 +19,9 @@ targets:
       - path: Web
         type: folder
         buildPhase: resources
+      - path: AddonScripts
+        type: folder
+        buildPhase: resources
     info:
       path: App/Info.plist
       properties:

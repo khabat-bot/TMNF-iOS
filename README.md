@@ -24,7 +24,7 @@ servers and game servers.
     GAS, BRAKE, menu keys (arrows, Enter, Esc), plus "Setup file",
     "Hide keys" / "Show keys", "FPS", "Pointer: Pad / Touch" and "Edit"
     buttons. The "Setup file", "Hide keys" / "Show keys", "FPS",
-    "Pointer: Pad / Touch", "Edit", "Steam" and "Type" buttons live in one floating menu bar.
+    "Pointer: Pad / Touch", "Edit", "Steam", "Type" and "Files" buttons live in one floating menu bar.
     Drag the bar anywhere on the screen, or tap "▾" to collapse it to a small
     "☰" handle; tap the handle to open it again. The bar position
     (`menuBarCx`, `menuBarCy`) and the collapsed state (`menuBarCollapsed`) are
@@ -69,6 +69,23 @@ servers and game servers.
     keyboard closes on Done, ×, a tap outside the field, after 60 s with no
     typing, or when the game leaves its screen; the panel also closes when
     the game stops and when the Steam panel opens.
+  - `FilesPanelView.swift` - floating "Files & Mods" panel opened from the
+    "Files" pill. It lists imported car skins, mods and GameData files, each
+    with a Remove button, and has an Import .zip button that opens the iPhone
+    Files picker. The target folder is shown in the panel: Car skin
+    (`GameData/Skins/Vehicles/StadiumCar/<name>.zip`, default), Mod
+    (`GameData/Skins/Stadium/Mod/<name>.zip`), or GameData (a path the user
+    types under `GameData/`, for example
+    `Stadium/Media/Texture/Image/LoadScreen.dds`). The panel sits at the top
+    by default and can be dragged; its position is saved (`filesPanelCx`,
+    `filesPanelCy`, `filesTargetKind`).
+  - `AddonBridge.swift` - loads `AddonScripts/addon_worker.js` and
+    `AddonScripts/addon_bridge.js` and injects them as `window.__tmnfFiles`.
+    The worker writes the picked zip into the game's OPFS storage
+    (`tmnf_game/`), updates `tmnf_meta/manifest.json` (so the game sees the
+    file on the next launch), adds or removes the zip in
+    `tmnf_meta/checksum.txt`, and keeps a backup of a replaced game file in
+    `tmnf_meta/addon_backups/`.
   - `SwiftSteam/` - Steam sign-in and CM connection code from Madeira (see
     "License and third-party code" below): `Auth/`, `Core/`, `Helpers/`,
     `Proto/`, `SteamSignIn.swift`.
@@ -199,7 +216,33 @@ servers and game servers.
      it never blocks the game. If Steam is unreachable or sign-in fails, the
      panel shows a short message and the game keeps running. Not signed in is
      a normal state: the game works the same.
-10. Text input ("Type" pill in the menu bar):
+10. Files and mods ("Files" pill in the menu bar):
+   - Car skins, environment mods and GameData files are plain files in the
+     game folders, and the port reads every game file from OPFS
+     (`tmnf_game/`). The Files panel imports a `.zip` from the iPhone Files
+     app into that storage. The file list is read at launch, so restart the
+     game after an import.
+   - Car skins go to `GameData/Skins/Vehicles/StadiumCar/`; a zip with the
+     name of a nation car (for example `FRA.zip`) replaces it. User car skins
+     can also go there under any name. Mods go to
+     `GameData/Skins/Stadium/Mod/` and are picked in the editor. GameData
+     overrides replace one existing file under `GameData/Stadium/`; only
+     `GameData/Skins/` and `GameData/Stadium/` are allowed, so the game
+     executable, packs, menu and config can never be touched.
+   - `Config\checksum.txt` is the game's skin scan cache, seeded at launch
+     from `tmnf_meta/checksum.txt`. The game only lists skins and mods that
+     are in that cache, so the importer updates the cache too: it adds or
+     replaces the entry (reversed MD5, size, name, date) for every zip under
+     `GameData/Skins/`, and removes it again when the add-on is removed. A
+     replaced game file is backed up first and restored on Remove.
+   - A file is rejected with a short message if it is not a `.zip` (checked
+     by its PK header), is larger than 64 MB, is named like ASI Loader, or
+     points outside the allowed folders. If a write fails, the file and the
+     lists are put back and the game still boots.
+   - Code plugins (`.asi`, `.dll`, for example Ultimate-ASI-Loader) do not
+     work: they need Windows DLL loading, which the web port does not
+     have.
+11. Text input ("Type" pill in the menu bar):
    - The page gets no iPhone keyboard by itself, and the game draws its own
      login and chat boxes. Tap "Type" to open a small native panel with a
      text field; the iPhone keyboard opens and each character goes into the
@@ -283,3 +326,7 @@ stored in this repo.
 - A real device needs testing for memory (the emulator, JIT and WebGL buffers
   all live in the WebContent process) and frame rate. If iOS kills the
   WebContent process, the app reloads the page; OPFS data stays.
+- Car skins, mods and GameData overrides work; Windows code plugins (`.asi`,
+  `.dll`) do not. A new or changed file is visible after a game restart, and
+  a mod must be picked in the editor for a map. Re-importing the game setup
+  file removes imported add-ons (the OPFS game folder is rebuilt).
