@@ -165,6 +165,13 @@ servers and game servers.
   alert, and the page records an optional session log (off by default; Log
   pill + `App/LogPanelView.swift` with Share) of startup, VFS opens/misses,
   texture creation, shader errors, audio state and the frame profile.
+- `scripts/apply_web_fixes_r11.mjs` - round 11 follow-up: full frame
+  breakdown in the FPS alert (rAF interval, callback, outside, step,
+  readPixels, present), readback caching tuned for large targets, shader
+  integer/boolean constant registers (`i#`/`b#`) translated (light loops
+  read zero before), lighting state logged. The app version now follows the
+  round (`0.11 (11)` in `project.yml`, shown in the FPS alert and Log
+  panel).
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).

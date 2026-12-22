@@ -38,6 +38,10 @@ final class GameViewController: UIViewController {
     private var measuredRafHz: Double = 0
     private var measuredStepMs: Double = 0
     private var measuredPresentMs: Double = 0
+    private var measuredFrameMs: Double = 0
+    private var measuredCallbackMs: Double = 0
+    private var measuredOutsideMs: Double = 0
+    private var measuredReadPixelMs: Double = 0
     private var measuredDraws: Double = 0
     private var measuredUploads: Int = 0
     private var measuredReadbacks: Int = 0
@@ -227,6 +231,7 @@ final class GameViewController: UIViewController {
         view.addSubview(files)
 
         let logger = LogPanelView(frame: .zero)
+        logger.setVersion(appVersion)
         logger.isHidden = true
         logger.onToggle = { [weak self] on in
             guard let self = self else { return }
@@ -756,6 +761,10 @@ final class GameViewController: UIViewController {
             self.measuredUploads = (obj["texUploads"] as? NSNumber)?.intValue ?? 0
             self.measuredReadbacks = (obj["readbacks"] as? NSNumber)?.intValue ?? 0
             self.measuredReadbackSyncs = (obj["readbackSyncs"] as? NSNumber)?.intValue ?? 0
+            self.measuredFrameMs = (obj["frameMs"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredCallbackMs = (obj["callbackMs"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredOutsideMs = (obj["outsideMs"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredReadPixelMs = (obj["readPixelMs"] as? NSNumber)?.doubleValue ?? 0
             if let diag = root["diag"] as? [String: Any] {
                 if let missing = diag["missing"] as? [String] { self.missingTextures = missing }
                 if let formats = diag["formats"] as? [String] { self.unknownFormats = formats }
@@ -770,27 +779,29 @@ final class GameViewController: UIViewController {
         }
     }
 
+    private var appVersion: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "v\(short) (\(build))"
+    }
+
     private func measuredSummary() -> String {
         if measuredFps <= 0 {
-            return "Measured now: no data yet. 60 is the default."
+            return "Version \(appVersion). Measured now: no data yet. 60 is the default."
         }
-        var text = String(format: "Measured now: %.1f fps.", measuredFps)
+        var text = "Version \(appVersion). " + String(format: "Measured now: %.1f fps.", measuredFps)
         text += fpsLimit > 0 ? " Limit: \(fpsLimit) fps." : " Limit: Max."
         if measuredRafHz > 0 {
             text += String(format: " Screen update rate in the web view: %.0f Hz.", measuredRafHz)
         }
-        if measuredStepMs > 0 {
-            text += String(format: " Game step: %.1f ms.", measuredStepMs)
+        if measuredFrameMs > 0 {
+            text += String(format: " Frame: %.1f ms (callback %.1f, outside %.1f).", measuredFrameMs, measuredCallbackMs, measuredOutsideMs)
         }
-        if measuredPresentMs > 0 {
-            text += String(format: " Present: %.1f ms.", measuredPresentMs)
-        }
+        text += String(format: " Game step: %.1f ms. Present: %.1f ms. ReadPixels: %.1f ms.", measuredStepMs, measuredPresentMs, measuredReadPixelMs)
         if measuredDraws > 0 {
             text += String(format: " Draws/frame: %.0f.", measuredDraws)
         }
-        if measuredUploads > 0 || measuredReadbacks > 0 {
-            text += " Texture uploads: \(measuredUploads), readbacks: \(measuredReadbacks) (\(measuredReadbackSyncs) GPU sync)."
-        }
+        text += " Texture uploads: \(measuredUploads), readbacks: \(measuredReadbacks) (\(measuredReadbackSyncs) GPU sync)."
         if !missingTextures.isEmpty {
             text += " Missing textures: " + missingTextures.prefix(3).joined(separator: ", ")
         } else {

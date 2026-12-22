@@ -93,6 +93,10 @@ final class LogPanelView: UIView {
         toggleButton.setTitle(on ? "Logging: On" : "Logging: Off", for: .normal)
     }
 
+    func setVersion(_ version: String) {
+        titleLabel.text = "Session log · \(version)"
+    }
+
     func setText(_ text: String) {
         guard text != lastText else { return }
         lastText = text

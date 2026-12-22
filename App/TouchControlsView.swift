@@ -349,6 +349,7 @@ final class TouchControlsView: UIView {
     private var padTouchStartTime: TimeInterval = 0
     private var padTouchMoved = false
     private var padDragging = false
+    private var padQuickDragArmed = false
     private var padTapTime: TimeInterval = 0
     private var padHoldWork: DispatchWorkItem?
     private var scrollTouches: [UITouch] = []
@@ -754,8 +755,10 @@ final class TouchControlsView: UIView {
         onPointerSetPos?(cursorPoint)
         let sinceLastTap = touch.timestamp - padTapTime
         if padTapTime > 0 && sinceLastTap >= 0 && sinceLastTap < 0.35 {
-            // A second quick press holds the mouse button for a drag.
-            startPadDrag()
+            // A second quick press can start a drag. Do not press the mouse
+            // button until the finger moves: a click followed by a quick move
+            // must be one click, not a second click at the move's start.
+            padQuickDragArmed = true
         } else {
             let work = DispatchWorkItem { [weak self] in
                 guard let self = self, let owner = self.padTouch, owner === touch, !self.padTouchMoved else { return }
@@ -790,6 +793,10 @@ final class TouchControlsView: UIView {
             padHoldWork?.cancel()
             padHoldWork = nil
         }
+        if padQuickDragArmed && !padDragging && padTouchMoved {
+            padQuickDragArmed = false
+            startPadDrag()
+        }
         if dx != 0 || dy != 0 {
             moveCursor(dx: dx, dy: dy)
             onPointerMove?(CGPoint(x: dx, y: dy))
@@ -810,6 +817,7 @@ final class TouchControlsView: UIView {
         padTouch = nil
         padHoldWork?.cancel()
         padHoldWork = nil
+        padQuickDragArmed = false
         if padDragging {
             endPadDrag()
             scheduleCursorHide(after: 1.2)
@@ -839,6 +847,7 @@ final class TouchControlsView: UIView {
         padTouch = nil
         padHoldWork?.cancel()
         padHoldWork = nil
+        padQuickDragArmed = false
         if padDragging { endPadDrag() }
         padTapTime = 0
         scheduleCursorHide(after: 1.2)
@@ -848,6 +857,7 @@ final class TouchControlsView: UIView {
     private func beginPadScroll(first: UITouch, second: UITouch) {
         padHoldWork?.cancel()
         padHoldWork = nil
+        padQuickDragArmed = false
         if padDragging { endPadDrag() }
         padTouch = nil
         padTouchMoved = true
@@ -951,6 +961,7 @@ final class TouchControlsView: UIView {
         padHoldWork = nil
         padTouch = nil
         padDragging = false
+        padQuickDragArmed = false
         padTapTime = 0
         scrollTouches = []
         scrollActive = false
