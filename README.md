@@ -309,6 +309,16 @@ servers and game servers.
   display link at ≥ 60 Hz and logs `native displaylink N Hz` once a
   second) and native marks for game start / controls visibility; the app
   version is `0.27 (27)`.
+- `scripts/apply_web_fixes_r28.mjs` - round 28 follow-up: a native wake
+  heartbeat keeps the web view active from native (the app evaluates
+  `0` every 0.25 s and animates a hidden 1x1 view in the window), live
+  switches "Native wake: JS heartbeat (every 0.25 s)" and "Native wake:
+  1x1 animation" in the Test switches (`?wake=0..3`, mode bits; default
+  both on); the `[fps]` line and the rAF cadence drop mark add `wake=`,
+  the app logs the wake mode and eval count, the scroll view, idle timer
+  and gesture state once a second in the `native ui` mark, the web view
+  configuration when logging starts and a `shareSheet closed` mark; the
+  app version is `0.28 (28)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).

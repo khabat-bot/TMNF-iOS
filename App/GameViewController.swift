@@ -86,6 +86,16 @@ final class GameViewController: UIViewController {
     private var rateLinkTicks = 0
     private var rateLinkLastLog = 0.0
     private var rateLinkLastTicks = 0
+    /// Round 28: native wake heartbeat. Bit 1 = evaluateJavaScript("0")
+    /// every 0.25 s, bit 2 = a hidden 1x1 view animating in the window;
+    /// default 3 (both). Live-switchable from the page's Test switches
+    /// (window.__tmnfSetWakeMode) or ?wake=0..3.
+    private var wakeMode = 3
+    private var wakeTimer: Timer?
+    private var wakeEvalCount = 0
+    private var wakeEvalCountLast = 0
+    private var wakeView: UIView?
+    private var wakeAnimating = false
 
     init() {
         let webRoot = Bundle.main.url(forResource: "Web", withExtension: nil)
@@ -306,6 +316,13 @@ final class GameViewController: UIViewController {
         loadGamePage()
         updateControlsVisibility()
 
+        // Timers in the app (round 28 audit): this 0.5 s state poll, the 1 s
+        // rate display link mark, the 0.25 s wake heartbeat, the 1 s Steam
+        // presence timer (only while signed in), 1.2 s cursor hide and
+        // 0.45 s press-hold in the touch overlay, the Type panel's 60 s idle
+        // close and 0.09 s tap keys - none fires at ~20 s. WKWebView.isPaused
+        // and the process pool are not used; the idle timer is disabled
+        // (viewDidAppear) and the scroll view does not scroll.
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.pollGameState()
         }
@@ -324,6 +341,11 @@ final class GameViewController: UIViewController {
         rateLink = link
         rateLinkProxy = proxy
 
+        // Round 28: the WebView rAF halves to 30 Hz after ~20 s while the
+        // native display link stays at 120 Hz, and touching the app UI brings
+        // rAF back; keep the web view "active" from native.
+        setWakeMode(wakeMode)
+
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -338,6 +360,12 @@ final class GameViewController: UIViewController {
         rateLink?.invalidate()
         rateLink = nil
         rateLinkProxy = nil
+        wakeTimer?.invalidate()
+        wakeTimer = nil
+        wakeAnimating = false
+        wakeView?.layer.removeAllAnimations()
+        wakeView?.removeFromSuperview()
+        wakeView = nil
         if let audioObserver = audioObserver { NotificationCenter.default.removeObserver(audioObserver) }
         relay.stop()
         NotificationCenter.default.removeObserver(self)
@@ -467,6 +495,7 @@ final class GameViewController: UIViewController {
                 logEnabled = true
                 panel.setLogging(true)
                 evaluateTouch("window.__tmnfLogSet && window.__tmnfLogSet(true);")
+                logWebViewConfig()
             }
             refreshLog()
         } else {
@@ -497,6 +526,11 @@ final class GameViewController: UIViewController {
         if let pop = sheet.popoverPresentationController {
             pop.sourceView = logPanel
             pop.sourceRect = logPanel.bounds
+        }
+        // Round 28: a mark when the share sheet closes (shows if presenting /
+        // dismissing it resumes WebKit's frame updates).
+        sheet.completionWithItemsHandler = { [weak self] activity, completed, _, _ in
+            self?.logMark("shareSheet closed completed=\(completed) activity=\(activity?.rawValue ?? "-")")
         }
         present(sheet, animated: true)
     }
@@ -529,10 +563,84 @@ final class GameViewController: UIViewController {
             let hz = Double(rateLinkTicks - rateLinkLastTicks) / dt
             rateLinkLastLog = now
             rateLinkLastTicks = rateLinkTicks
+            let evals = wakeEvalCount - wakeEvalCountLast
+            wakeEvalCountLast = wakeEvalCount
             if logEnabled {
-                evaluateTouch(String(format: "window.__tmnfLogEvent && window.__tmnfLogEvent('mark', 'native displaylink %.1f Hz');", hz))
+                evaluateTouch(String(format: "window.__tmnfLogEvent && window.__tmnfLogEvent('mark', 'native displaylink %.1f Hz wake=%d evals=%d');", hz, wakeMode, evals))
+                // Round 28: the app's idle timer, key window, scroll view and
+                // gesture state once a second, next to the wake mode and the
+                // JS heartbeat count of the last second.
+                let idle = UIApplication.shared.isIdleTimerDisabled ? 1 : 0
+                let key = (view.window?.isKeyWindow ?? false) ? 1 : 0
+                let sv = webView?.scrollView
+                let scrollEn = (sv?.isScrollEnabled ?? false) ? 1 : 0
+                let decel = (sv?.isDecelerating ?? false) ? 1 : 0
+                let pan = Int(sv?.panGestureRecognizer.state.rawValue ?? 0)
+                evaluateTouch("window.__tmnfLogEvent && window.__tmnfLogEvent('mark', 'native ui idleTimer=\(idle) key=\(key) scrollEn=\(scrollEn) decel=\(decel) pan=\(pan) wake=\(wakeMode) evals=\(evals)');")
             }
         }
+    }
+
+    /// Round 28: applies the native wake mode (page Test switches or
+    /// ?wake=0..3): bit 1 = evaluateJavaScript("0") every 0.25 s, bit 2 = a
+    /// hidden 1x1 view animating in the window. Keeping the web view
+    /// "active" from native tests whether WebKit's rAF stays at 60 Hz after
+    /// 20 s (it halved to 30 Hz while the native display link stayed 120 Hz).
+    private func setWakeMode(_ mode: Int) {
+        wakeMode = mode & 3
+        if wakeMode & 1 != 0 {
+            if wakeTimer == nil {
+                let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+                    guard let self = self else { return }
+                    self.wakeEvalCount += 1
+                    self.webView?.evaluateJavaScript("0", completionHandler: nil)
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                wakeTimer = timer
+            }
+        } else {
+            wakeTimer?.invalidate()
+            wakeTimer = nil
+        }
+        if wakeMode & 2 != 0 {
+            if wakeView == nil {
+                let v = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+                v.isUserInteractionEnabled = false
+                v.backgroundColor = .clear
+                v.alpha = 0.01
+                view.addSubview(v)
+                wakeView = v
+            }
+            if !wakeAnimating {
+                wakeAnimating = true
+                animateWakeView()
+            }
+        } else {
+            wakeAnimating = false
+            wakeView?.layer.removeAllAnimations()
+            wakeView?.removeFromSuperview()
+            wakeView = nil
+        }
+        logMark("wakeMode=\(wakeMode)")
+    }
+
+    private func animateWakeView() {
+        guard wakeAnimating, let v = wakeView else { return }
+        v.alpha = 0.01
+        UIView.animate(withDuration: 0.5, delay: 0, options: [.autoreverse, .repeat, .allowUserInteraction, .beginFromCurrentState], animations: {
+            v.alpha = 0.02
+        }, completion: nil)
+    }
+
+    /// Logs the web view configuration once when logging starts (inline
+    /// media, playback media types, incremental rendering, scroll view
+    /// scrolling / paging / bounces / delayed touches, idle timer, wake mode).
+    private func logWebViewConfig() {
+        guard let wv = webView else { return }
+        let cfg = wv.configuration
+        let sv = wv.scrollView
+        let idle = UIApplication.shared.isIdleTimerDisabled ? 1 : 0
+        logMark("webView inline=\(cfg.allowsInlineMediaPlayback ? 1 : 0) mediaTypes=\(cfg.mediaTypesRequiringUserActionForPlayback.rawValue) incremental=\(cfg.suppressesIncrementalRendering ? 1 : 0) scrollEn=\(sv.isScrollEnabled ? 1 : 0) paging=\(sv.isPagingEnabled ? 1 : 0) bounces=\(sv.bounces ? 1 : 0) delays=\(sv.delaysContentTouches ? 1 : 0) idleTimer=\(idle) wake=\(wakeMode)")
     }
 
     /// Closes the page's own settings drawer (graphics, sound, stats, pause).
@@ -708,6 +816,7 @@ final class GameViewController: UIViewController {
 
     private func loadGamePage() {
         logMark("loadGamePage")
+        logWebViewConfig()
         var comps = URLComponents()
         comps.scheme = "http"
         comps.host = "127.0.0.1"
@@ -840,7 +949,7 @@ final class GameViewController: UIViewController {
     }
 
     private func pollPerf() {
-        let js = "(function(){try{return JSON.stringify({perf:window.__tmnfPerf||null,diag:window.__tmnfDiag||null,started:!!(function(){var o=document.getElementById('overlay');return o&&o.classList.contains('hidden');})()});}catch(e){return '';}})()"
+        let js = "(function(){try{return JSON.stringify({perf:window.__tmnfPerf||null,diag:window.__tmnfDiag||null,wake:window.__tmnfWakeMode||0,started:!!(function(){var o=document.getElementById('overlay');return o&&o.classList.contains('hidden');})()});}catch(e){return '';}})()"
         let t0 = CFAbsoluteTimeGetCurrent()
         webView.evaluateJavaScript(js) { [weak self] value, _ in
             guard let self = self else { return }
@@ -891,6 +1000,8 @@ final class GameViewController: UIViewController {
                 if let missing = diag["missing"] as? [String] { self.missingTextures = missing }
                 if let formats = diag["formats"] as? [String] { self.unknownFormats = formats }
             }
+            let wake = (root["wake"] as? NSNumber)?.intValue ?? self.wakeMode
+            if wake != self.wakeMode { self.setWakeMode(wake) }
             let started = (root["started"] as? Bool) ?? ((root["started"] as? NSNumber)?.boolValue ?? self.gameStarted)
             self.updateGameStarted(started)
             self.overlay?.setFpsTitle(self.fpsTitle())
