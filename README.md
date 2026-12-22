@@ -222,6 +222,14 @@ servers and game servers.
   shows readbacks per frame; the app version is `0.16 (16)` (cursor mode:
   a quick press after a tap only moves the cursor, so click-then-quick-move
   is one click; press-and-hold then slide still drags).
+- `scripts/apply_web_fixes_r17.mjs` - round 17 follow-up: the readback CPU
+  copy is kept while the render target's draw version is unchanged (no
+  GPU read when the target was not drawn), `[rb]` lines dedupe by
+  call/surface/rect with the last version and count; evicted VAOs are
+  removed from the DrawPrimitiveUP VAO cache / last-used entry (binding
+  a deleted VAO is INVALID_OPERATION) and the VAO cache cap is 1024;
+  VS-only draws include the FFP pixel stage config in the `[draw]`
+  summary; the app version is `0.17 (17)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
