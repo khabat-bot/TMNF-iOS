@@ -69,11 +69,23 @@ final class GameViewController: UIViewController {
         userContent.addUserScript(WKUserScript(source: KeyBridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         userContent.addUserScript(WKUserScript(source: AddonBridge.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
 
-        // One menu bar only: hide the page's own header. Its useful settings
-        // (graphics, sound, stats, pause) stay in the page drawer, opened from
-        // our "More" pill.
+        // One menu bar only: hide the page's own header bar, but keep the
+        // header element itself. The settings drawer (#controlsDrawer) is a
+        // child of the header, so hiding the header with display:none would
+        // also hide the drawer. Instead the header becomes a zero-height
+        // transparent box and only its brand/buttons are hidden. The drawer
+        // (graphics, sound, stats, pause) opens from our "More" pill.
         let nativeCSS = """
-        header { display: none !important; }
+        header {
+          min-height: 0 !important;
+          height: 0 !important;
+          padding: 0 !important;
+          border: none !important;
+          background: transparent !important;
+          overflow: visible !important;
+        }
+        header > .brand-group,
+        header > .header-mobile-actions { display: none !important; }
         :root { --header-h: 0px !important; }
         #btnImmersiveMenu { display: none !important; }
         #btnFullscreen, #btnImmersive { display: none !important; }
@@ -150,6 +162,11 @@ final class GameViewController: UIViewController {
         overlay.onPointerClick = { [weak self] point in
             guard let self = self else { return }
             let js = String(format: "window.__tmnfCursorClick && window.__tmnfCursorClick(%.1f, %.1f);", point.x, point.y)
+            self.evaluateTouch(js)
+        }
+        overlay.onPointerScroll = { [weak self] delta, point in
+            guard let self = self else { return }
+            let js = String(format: "window.__tmnfScroll && window.__tmnfScroll(%.1f, %.1f, %.1f, %.1f);", delta.x, delta.y, point.x, point.y)
             self.evaluateTouch(js)
         }
         overlay.onToggleSteam = { [weak self] in self?.toggleSteamPanel() }
@@ -332,14 +349,7 @@ final class GameViewController: UIViewController {
 
     /// Closes the page's own settings drawer (graphics, sound, stats, pause).
     private func closePageMenu() {
-        evaluateTouch("""
-        (function () {
-          var d = document.getElementById('controlsDrawer');
-          var b = document.getElementById('menuBackdrop');
-          if (d) d.classList.remove('open');
-          if (b) b.classList.remove('open');
-        })();
-        """)
+        evaluateTouch("window.__tmnfSetPageMenu && window.__tmnfSetPageMenu(false);")
     }
 
     /// Opens or closes the page's settings drawer from our "More" pill.
@@ -348,15 +358,7 @@ final class GameViewController: UIViewController {
         closeFilesPanel()
         steamPanel?.isHidden = true
         view.endEditing(true)
-        evaluateTouch("""
-        (function () {
-          var d = document.getElementById('controlsDrawer');
-          var b = document.getElementById('menuBackdrop');
-          var open = d ? !d.classList.contains('open') : false;
-          if (d) d.classList.toggle('open', open);
-          if (b) b.classList.toggle('open', open);
-        })();
-        """)
+        evaluateTouch("window.__tmnfSetPageMenu && window.__tmnfSetPageMenu();")
     }
 
     private func refreshFilesList() {

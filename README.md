@@ -26,8 +26,13 @@ servers and game servers.
     buttons. The "Setup", "Hide keys" / "Show keys", "FPS",
     "Cursor" / "Touch", "More", "Edit", "Steam", "Type" and "Files" buttons
     live in one floating menu bar. It is the only menu bar: the page's own
-    header is hidden, and the "More" pill opens the page's settings drawer
-    (resolution, quality, antialiasing, Sound, Advanced Stats, Pause).
+    header bar is hidden (the header element stays, with zero height, so the
+    drawer inside it still works), and the "More" pill opens the page's
+    settings drawer (resolution, quality, antialiasing, Sound, Advanced Stats,
+    Pause). The drawer opens and closes through the page's own menu code.
+    In Cursor mode, slide two fingers to scroll the page (settings drawer or
+    start screen) up/down and left/right, like a Mac trackpad. A single
+    finger still moves the cursor, taps to click, and press-hold drags.
     Drag the bar anywhere on the screen, or tap the chevron to collapse it to
     a small handle with a menu icon; tap the handle to open it again. The
     icons are SF Symbols, centered on both axes. The bar position
@@ -117,7 +122,11 @@ servers and game servers.
     adds `window.__tmnfCursorClick(x, y)` for cursor mode: if a page element
     (button, link, select, input) is under the cursor point, it clicks that
     element in the page (a select moves to its next option and sends
-    `change`); otherwise it sends a normal game mouse click.
+    `change`); otherwise it sends a normal game mouse click. It also adds
+    `window.__tmnfSetPageMenu(open)` (opens, closes or toggles the page
+    settings drawer through the page's own menu button) and
+    `window.__tmnfScroll(dx, dy, x, y)` (scrolls the scrollable element at the
+    finger point, used by two-finger scroll in cursor mode).
 - `patches/web-ios-hooks.patch` - the only change to the upstream port:
   - `main.js` exposes `window.__tmnfNativeImport()`.
   - `main.js` adds the frame rate limit (`30`, `60`, `90`, `120`, uncapped),

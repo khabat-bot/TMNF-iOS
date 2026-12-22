@@ -183,6 +183,79 @@ enum KeyBridge {
         if (window.__tmnfPointer) window.__tmnfPointer.click();
         return 'game';
       };
+
+      // Open or close the page's own settings drawer (resolution, quality,
+      // antialiasing, Sound, Advanced Stats, Pause). The drawer is a child of
+      // the page header, which stays in the page. When no value is given, the
+      // current state is toggled. The page's own menu button is clicked so
+      // the page updates its own state (backdrop, aria, custom resolution).
+      window.__tmnfSetPageMenu = function (open) {
+        var d = document.getElementById('controlsDrawer');
+        var b = document.getElementById('menuBackdrop');
+        if (!d) return false;
+        var want = (open === undefined || open === null) ? !d.classList.contains('open') : !!open;
+        var btn = document.getElementById('btnMenu') || document.getElementById('btnImmersiveMenu');
+        if (btn && typeof btn.click === 'function' && want !== d.classList.contains('open')) {
+          btn.click();
+        }
+        if (want !== d.classList.contains('open')) {
+          d.classList.toggle('open', want);
+          if (b) b.classList.toggle('open', want);
+        }
+        return d.classList.contains('open');
+      };
+
+      // Two-finger scroll for the cursor (Pad) mode. Scrolls the nearest
+      // scrollable element at the finger point (for example the open settings
+      // drawer or the start overlay). Falls back to the page itself.
+      window.__tmnfScroll = function (dx, dy, clientX, clientY) {
+        if (!dx && !dy) return false;
+        function isY(node, st) {
+          return !!dy && node.scrollHeight > node.clientHeight + 1 &&
+            (st.overflowY === 'auto' || st.overflowY === 'scroll' || st.overflowY === 'overlay');
+        }
+        function isX(node, st) {
+          return !!dx && node.scrollWidth > node.clientWidth + 1 &&
+            (st.overflowX === 'auto' || st.overflowX === 'scroll' || st.overflowX === 'overlay');
+        }
+        function apply(node, canY, canX) {
+          var beforeY = node.scrollTop, beforeX = node.scrollLeft;
+          if (canY) node.scrollTop = beforeY + dy;
+          if (canX) node.scrollLeft = beforeX + dx;
+          return node.scrollTop !== beforeY || node.scrollLeft !== beforeX;
+        }
+        var el = null;
+        try { el = document.elementFromPoint(clientX, clientY); } catch (e) {}
+        var node = el;
+        while (node && node !== document.body && node !== document.documentElement) {
+          var st = null;
+          try { st = window.getComputedStyle(node); } catch (e2) {}
+          if (st) {
+            var canY = isY(node, st);
+            var canX = isX(node, st);
+            if (canY || canX) return apply(node, canY, canX);
+          }
+          node = node.parentElement;
+        }
+        var drawer = document.getElementById('controlsDrawer');
+        if (drawer && drawer.classList.contains('open')) {
+          try {
+            var dst = window.getComputedStyle(drawer);
+            var dY = isY(drawer, dst);
+            var dX = isX(drawer, dst);
+            if (dY || dX) return apply(drawer, dY, dX);
+          } catch (e3) {}
+        }
+        var se = document.scrollingElement || document.documentElement;
+        if (!se) return false;
+        var sst = null;
+        try { sst = window.getComputedStyle(se); } catch (e4) {}
+        if (!sst) return false;
+        var sY = isY(se, sst);
+        var sX = isX(se, sst);
+        if (sY || sX) return apply(se, sY, sX);
+        return false;
+      };
     })();
     """
 }

@@ -287,6 +287,8 @@ final class TouchControlsView: UIView {
     var onPointerDown: (() -> Void)?
     var onPointerUp: (() -> Void)?
     var onPointerClick: ((CGPoint) -> Void)?
+    /// Two-finger scroll in cursor mode: (page scroll delta, finger midpoint).
+    var onPointerScroll: ((CGPoint, CGPoint) -> Void)?
     var onToggleSteam: (() -> Void)?
     var onToggleType: (() -> Void)?
     var onToggleFiles: (() -> Void)?
@@ -347,6 +349,10 @@ final class TouchControlsView: UIView {
     private var padDragging = false
     private var padTapTime: TimeInterval = 0
     private var padHoldWork: DispatchWorkItem?
+    private var scrollTouches: [UITouch] = []
+    private var scrollLastMid = CGPoint.zero
+    private var scrollActive = false
+    private weak var lingeringTouch: UITouch?
     private let cursorSide: CGFloat = 30
 
     private let editPanel = UIView()
@@ -716,7 +722,20 @@ final class TouchControlsView: UIView {
     // MARK: - Trackpad pointer
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard pointerMode == .pad, !isEditing, padTouch == nil, let touch = touches.first else { return }
+        guard pointerMode == .pad, !isEditing else { return }
+        if scrollActive { return }
+        if let owner = padTouch {
+            // A second finger starts a two-finger scroll, like on a Mac
+            // trackpad. It does not move the cursor or press the mouse.
+            guard let second = touches.first(where: { $0 !== owner }) else { return }
+            beginPadScroll(first: owner, second: second)
+            return
+        }
+        guard let touch = touches.first else { return }
+        if let lingering = lingeringTouch {
+            if touch === lingering { return }
+            lingeringTouch = nil
+        }
         padTouch = touch
         let loc = touch.location(in: self)
         padTouchStart = loc
@@ -743,6 +762,18 @@ final class TouchControlsView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if scrollActive {
+            guard scrollTouches.count == 2 else { return }
+            let mid = midpoint(of: scrollTouches[0], scrollTouches[1])
+            let dx = mid.x - scrollLastMid.x
+            let dy = mid.y - scrollLastMid.y
+            scrollLastMid = mid
+            if dx != 0 || dy != 0 {
+                // Natural scrolling: sliding two fingers up moves the page down.
+                onPointerScroll?(CGPoint(x: -dx, y: -dy), mid)
+            }
+            return
+        }
         guard let owner = padTouch, let touch = touches.first(where: { $0 === owner }) else { return }
         let loc = touch.location(in: self)
         let dx = loc.x - padTouchLast.x
@@ -761,6 +792,14 @@ final class TouchControlsView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if scrollActive {
+            endScrollTouches(touches)
+            return
+        }
+        if let lingering = lingeringTouch, touches.contains(where: { $0 === lingering }) {
+            lingeringTouch = nil
+            return
+        }
         guard let owner = padTouch, let touch = touches.first(where: { $0 === owner }) else { return }
         padTouch = nil
         padHoldWork?.cancel()
@@ -783,6 +822,13 @@ final class TouchControlsView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if scrollActive {
+            scrollTouches = []
+            scrollActive = false
+            lingeringTouch = nil
+            scheduleCursorHide(after: 1.2)
+            return
+        }
         guard let owner = padTouch, touches.contains(where: { $0 === owner }) else { return }
         padTouch = nil
         padHoldWork?.cancel()
@@ -790,6 +836,37 @@ final class TouchControlsView: UIView {
         if padDragging { endPadDrag() }
         padTapTime = 0
         scheduleCursorHide(after: 1.2)
+    }
+
+    /// Starts a two-finger scroll and cancels the cursor press/drag.
+    private func beginPadScroll(first: UITouch, second: UITouch) {
+        padHoldWork?.cancel()
+        padHoldWork = nil
+        if padDragging { endPadDrag() }
+        padTouch = nil
+        padTouchMoved = true
+        padTapTime = 0
+        scrollTouches = [first, second]
+        scrollActive = true
+        scrollLastMid = midpoint(of: first, second)
+        scheduleCursorHide(after: 1.2)
+    }
+
+    /// The scroll stays off until the fingers leave. The last finger down
+    /// does not start a cursor move or a click.
+    private func endScrollTouches(_ touches: Set<UITouch>) {
+        scrollTouches.removeAll { t in touches.contains(where: { $0 === t }) }
+        if scrollTouches.count < 2 {
+            if let left = scrollTouches.first { lingeringTouch = left }
+            scrollTouches = []
+            scrollActive = false
+        }
+    }
+
+    private func midpoint(of a: UITouch, _ b: UITouch) -> CGPoint {
+        let p1 = a.location(in: self)
+        let p2 = b.location(in: self)
+        return CGPoint(x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2)
     }
 
     /// Holds the mouse button down at the cursor (start of a drag).
@@ -869,6 +946,9 @@ final class TouchControlsView: UIView {
         padTouch = nil
         padDragging = false
         padTapTime = 0
+        scrollTouches = []
+        scrollActive = false
+        lingeringTouch = nil
         hideCursor()
     }
 
