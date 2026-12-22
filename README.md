@@ -237,6 +237,13 @@ servers and game servers.
   for render-target textures and single-level textures (fixes
   `INVALID_OPERATION` on the 4x4 readback textures); the app version is
   `0.18 (18)`.
+- `scripts/apply_web_fixes_r19.mjs` - round 19 follow-up: a once-per-second
+  `[fps]` timeline (t, fps, frame, callback, outside, draws, live
+  vb/ib/vao/tex/texMB/fbo/prog/q, readback syncs/slices, VAO evictions);
+  the live buffer count is split into vb and ib and every buffer free is
+  logged with the live counts; VAO evictions are counted and a readback
+  cache clear is logged; bursts of the game's own console output keep the
+  first 20 lines and summarise the rest; the app version is `0.19 (19)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).

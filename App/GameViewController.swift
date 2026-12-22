@@ -63,6 +63,9 @@ final class GameViewController: UIViewController {
     private var measuredGlTex: Int = 0
     private var measuredGlTexMB: Double = 0
     private var measuredGlBuf: Int = 0
+    private var measuredGlVB: Int = 0
+    private var measuredGlIB: Int = 0
+    private var measuredVaoEvict: Int = 0
     private var measuredGlVao: Int = 0
     private var measuredGlProg: Int = 0
     private var measuredGlProgs: Int = 0
@@ -808,6 +811,9 @@ final class GameViewController: UIViewController {
             self.measuredGlTex = (obj["glTex"] as? NSNumber)?.intValue ?? 0
             self.measuredGlTexMB = (obj["glTexMB"] as? NSNumber)?.doubleValue ?? 0
             self.measuredGlBuf = (obj["glBuf"] as? NSNumber)?.intValue ?? 0
+            self.measuredGlVB = (obj["glVB"] as? NSNumber)?.intValue ?? 0
+            self.measuredGlIB = (obj["glIB"] as? NSNumber)?.intValue ?? 0
+            self.measuredVaoEvict = (obj["vaoEvict"] as? NSNumber)?.intValue ?? 0
             self.measuredGlVao = (obj["glVao"] as? NSNumber)?.intValue ?? 0
             self.measuredGlProg = (obj["glProg"] as? NSNumber)?.intValue ?? 0
             self.measuredGlProgs = (obj["glProgs"] as? NSNumber)?.intValue ?? 0
@@ -864,7 +870,7 @@ final class GameViewController: UIViewController {
             text += " Canvas copies: \(measuredCanvasCopies)."
         }
         if measuredGlTex > 0 || measuredGlProgs > 0 {
-            text += " Live GL: tex \(measuredGlTex) (\(measuredGlTexMB) MB), buf \(measuredGlBuf), vao \(measuredGlVao), prog \(measuredGlProg)/\(measuredGlProgs), fbo \(measuredGlFbo), q \(measuredGlQuery)."
+            text += " Live GL: tex \(measuredGlTex) (\(measuredGlTexMB) MB), vb \(measuredGlVB), ib \(measuredGlIB), vao \(measuredGlVao) (evicted \(measuredVaoEvict)), prog \(measuredGlProg)/\(measuredGlProgs), fbo \(measuredGlFbo), q \(measuredGlQuery)."
         }
         if !missingTextures.isEmpty {
             text += " Missing textures: " + missingTextures.prefix(3).joined(separator: ", ")

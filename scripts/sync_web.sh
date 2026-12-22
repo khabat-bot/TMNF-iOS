@@ -31,6 +31,7 @@ node "$ROOT/scripts/apply_web_fixes_r15.mjs" "$TMP/out"
 node "$ROOT/scripts/apply_web_fixes_r16.mjs" "$TMP/out"
 node "$ROOT/scripts/apply_web_fixes_r17.mjs" "$TMP/out"
 node "$ROOT/scripts/apply_web_fixes_r18.mjs" "$TMP/out"
+node "$ROOT/scripts/apply_web_fixes_r19.mjs" "$TMP/out"
 
 rm -rf Web
 mkdir Web
