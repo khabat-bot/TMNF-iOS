@@ -1,8 +1,18 @@
 diff --git a/main.js b/main.js
-index 32f19c0..31d1e42 100644
+index 32f19c0..631ad77 100644
 --- a/main.js
 +++ b/main.js
-@@ -102,2 +102,29 @@ const savedRelay = (params.get('relay') ?? localStorage.getItem('tmnf_relay') ??
+@@ -11,6 +11,7 @@ import {
+   loadAllUserDataFiles,
+   saveUserDataFile,
+   removeUserDataFile,
++  writeOpfsFile,
+   clearInstalledGameData,
+ } from './src/runtime/opfs_store.js';
+ 
+@@ -100,6 +101,33 @@ const savedAA = params.get('aa') || localStorage.getItem('tmnf_aa') || 'auto';
+ const savedTouch = (params.get('touch') || localStorage.getItem('tmnf_touch') || 'auto').trim().toLowerCase();
+ const savedRelay = (params.get('relay') ?? localStorage.getItem('tmnf_relay') ?? '').trim();
  
 +// Frame rate limit (30, 60, 90, 120, or uncapped). The native wrapper sets it with the 'fps' URL param.
 +let frameLimitMs = 1000 / 60;
@@ -32,12 +42,20 @@ index 32f19c0..31d1e42 100644
 +};
 +
  function parseWxH(str) {
-@@ -703,3 +730,3 @@ async function runImportWorker(payload) {
+   const m = String(str || '').trim().match(/^(\d{3,4})\s*[x×]\s*(\d{3,4})$/i);
+   if (!m) return null;
+@@ -701,7 +729,7 @@ async function runImportWorker(payload) {
+   btnPickExe.disabled = true;
+   showError('');
    setProgress(2, 'Preparing game files...', true);
 -  appendLog(`[Import] Starting ${payload.file.name}...`);
 +  appendLog(`[Import] Starting ${payload.file?.name || payload.fileName || 'setup'}...`);
  
-@@ -753,2 +780,19 @@ function importExeFile(file) {
+   const workerUrl = new URL('./src/runtime/import_worker.js', window.location.href);
+   const worker = new Worker(workerUrl, { type: 'module' });
+@@ -751,6 +779,23 @@ function importExeFile(file) {
+   runImportWorker({ type: 'import-exe', file, lzmaWasmUrl });
+ }
  
 +// iOS wrapper hook: import a setup file that the native app picked and serves
 +// over HTTP with byte-range support (the worker reads it slice by slice).
@@ -57,16 +75,73 @@ index 32f19c0..31d1e42 100644
 +};
 +
  btnPickExe.addEventListener('click', () => inputExe.click());
-@@ -963,2 +1007,4 @@ async function launch() {
+ inputExe.addEventListener('change', () => {
+   if (inputExe.files?.[0]) importExeFile(inputExe.files[0]);
+@@ -799,6 +844,42 @@ async function initApp() {
+   }
+ }
+ 
++// Nadeo.ini repair: the game treats the install as the official 2.11.26 "MILIN"
++// distribution (full texture set, account creation) only when Nadeo.ini has
++// Distro=MILIN. The bundled installer already ships it, but old or edited OPFS
++// installs may not, so repair the file at launch.
++async function ensureNadeoIniDistro() {
++  try {
++    const f = installedMeta?.files?.['nadeo.ini'];
++    if (!f) return;
++    const bytes = await readGameBinary('Nadeo.ini');
++    if (!bytes) return;
++    const txt = new TextDecoder('latin1').decode(bytes);
++    let fixed = txt;
++    if (/^[ \t]*Distro[ \t]*=/mi.test(txt)) {
++      fixed = txt.replace(/^[ \t]*Distro[ \t]*=[^\r\n]*/mi, 'Distro=MILIN');
++    } else {
++      fixed = txt.replace(/[\r\n \t]+$/, '') + '\r\nDistro=MILIN\r\n';
++    }
++    if (fixed === txt) return;
++    const out = new TextEncoder().encode(fixed);
++    const root = await navigator.storage.getDirectory();
++    await writeOpfsFile(root, 'tmnf_game', f.path, out);
++    try {
++      f.size = out.length;
++      const dirEntries = installedMeta.dirs?.[''];
++      if (Array.isArray(dirEntries)) {
++        const e = dirEntries.find((d) => !d.isDir && d.name.toLowerCase() === 'nadeo.ini');
++        if (e) e.size = out.length;
++      }
++      await writeOpfsFile(root, 'tmnf_meta', 'manifest.json', new TextEncoder().encode(JSON.stringify(installedMeta)));
++    } catch {}
++    appendLog('[Init] Repaired Nadeo.ini (Distro=MILIN).');
++  } catch (err) {
++    appendLog('[Init] Nadeo.ini repair skipped: ' + (err?.message || err));
++  }
++}
++
+ async function launch() {
+   if (!installedMeta || importing) return;
+   btnStart.disabled = true;
+@@ -817,6 +898,7 @@ async function launch() {
+   } catch {}
+ 
+   try {
++    await ensureNadeoIniDistro();
+     await ensureServiceWorkerReady();
+     setProgress(8, 'Loading game files...', true);
+ 
+@@ -961,14 +1043,28 @@ async function launch() {
+     let lastInsns = 0;
+     let lastFrames = 0;
      let booting = true;
 +    let nextFrameAt = 0;
 +    let rafTicks = 0;
  
-@@ -966,2 +1012,3 @@ async function launch() {
+     function tick(now) {
        requestAnimationFrame(tick);
 +      rafTicks++;
        const rafDelta = now - lastRafNow;
-@@ -971,2 +1018,13 @@ async function launch() {
+       lastRafNow = now;
+       if (rafDelta >= 4 && rafDelta <= 40) {
+         vsyncMs = vsyncMs * 0.92 + rafDelta * 0.08;
        }
 +      // Frame limit: skip this rAF tick if the next frame is not due yet.
 +      // 1 ms tolerance absorbs vsync timestamp jitter (a 0.3 ms margin made
@@ -80,7 +155,11 @@ index 32f19c0..31d1e42 100644
 +        if (nextFrameAt <= now) nextFrameAt = now + frameLimitMs;
 +      }
  
-@@ -1034,4 +1092,15 @@ async function launch() {
+       if (!paused && runtime && !runtime.win32.exited) {
+         try {
+@@ -1032,8 +1128,19 @@ async function launch() {
+         const insns = runtime.mem.insnCount;
+         const frames = runtime.d3d9.frames;
          const fpsStr = ((frames - lastFrames) / dt).toFixed(1);
 +        const rafFps = rafTicks / dt;
 +        rafTicks = 0;
@@ -96,21 +175,106 @@ index 32f19c0..31d1e42 100644
 +          frames: frames
 +        };
          stMips.textContent = (((insns - lastInsns) / 1e6) / dt).toFixed(1);
+         stDraws.textContent = String(runtime.d3d9.drawCalls);
+         if (stLat) {
+diff --git a/src/runtime/d3d9.js b/src/runtime/d3d9.js
+index 3546e6b..ed11806 100644
+--- a/src/runtime/d3d9.js
++++ b/src/runtime/d3d9.js
+@@ -566,6 +566,71 @@ export function registerD3D9(runtime) {
+   const devMethods = new Array(119);
+   const M = (idx, name, nArgs, fn) => { devMethods[idx] = { name, nArgs, fn }; };
+ 
++
++  // ---- DirectDraw7 via DDRAW.DLL (video memory reporting) ----
++  // TmForever calls IDirectDraw7::GetAvailableVidMem before it chooses its
++  // in-game TextureQuality. If DDRAW.DLL is missing, the query returns 0 and
++  // the game sees only the back-buffer size (~4 MB). It then lowers the game
++  // to TextureQuality VeryLow, which loads the low-resolution textures and
++  // makes everything look blurry. Report the same memory budget as D3D9.
++  const ddrawVidMemBytes = (quality === 'pc3' ? 1024 : (quality === 'pc2' ? 512 : (quality === 'pc1' ? 256 : 128))) * 1024 * 1024;
++  const ddrawSysMemBytes = 1024 * 1024 * 1024;
++  com.defineInterface('IDirectDraw7', [
++    { name: 'QueryInterface', nArgs: 2, fn: (s, p) => { mem.w32(mem.arg(2), p); return 0; } },
++    { name: 'AddRef', nArgs: 0, fn: (s) => ++s._refCount },
++    { name: 'Release', nArgs: 0, fn: (s) => Math.max(0, --s._refCount) },
++    { name: 'Compact', nArgs: 0, fn: () => 0 },
++    { name: 'CreateClipper', nArgs: 2, fn: () => 0x80004001 },
++    { name: 'CreatePalette', nArgs: 2, fn: () => 0x80004001 },
++    { name: 'CreateSurface', nArgs: 3, fn: () => 0x80004001 },
++    { name: 'DuplicateSurface', nArgs: 2, fn: () => 0x80004001 },
++    { name: 'EnumDisplayModes', nArgs: 4, fn: () => 0x80004001 },
++    { name: 'EnumSurfaces', nArgs: 4, fn: () => 0x80004001 },
++    { name: 'FlipToGDISurface', nArgs: 0, fn: () => 0 },
++    { name: 'GetCaps', nArgs: 2, fn: () => 0x80004001 },
++    { name: 'GetDisplayMode', nArgs: 1, fn: () => 0x80004001 },
++    { name: 'GetFourCCCodes', nArgs: 2, fn: () => 0x80004001 },
++    { name: 'GetGDISurface', nArgs: 1, fn: () => 0x80004001 },
++    { name: 'GetMonitorFrequency', nArgs: 1, fn: () => 0x80004001 },
++    { name: 'GetScanLine', nArgs: 1, fn: () => 0x80004001 },
++    { name: 'GetVerticalBlankStatus', nArgs: 1, fn: () => 0x80004001 },
++    { name: 'Initialize', nArgs: 1, fn: () => 0 },
++    { name: 'RestoreDisplayMode', nArgs: 0, fn: () => 0 },
++    { name: 'SetCooperativeLevel', nArgs: 2, fn: () => 0 },
++    { name: 'SetDisplayMode', nArgs: 5, fn: () => 0 },
++    { name: 'WaitForVerticalBlank', nArgs: 2, fn: () => 0 },
++    { name: 'GetAvailableVidMem', nArgs: 3, fn: (s) => {
++      const capsPtr = mem.arg(1), pTotal = mem.arg(2), pFree = mem.arg(3);
++      const caps = capsPtr ? (mem.r32(capsPtr) >>> 0) : 0;
++      // DDSCAPS_SYSTEMMEMORY (0x800) gets system memory; everything else
++      // (LOCALVIDMEM / NONLOCALVIDMEM / VIDEOMEMORY) gets the video budget.
++      const bytes = (caps & 0x800) ? ddrawSysMemBytes : ddrawVidMemBytes;
++      if (pTotal) mem.w32(pTotal, bytes);
++      if (pFree) mem.w32(pFree, bytes);
++      log(`[DDRAW] GetAvailableVidMem(caps=0x${caps.toString(16)}) = ${bytes >> 20} MB`);
++      return 0;
++    }},
++    { name: 'GetSurfaceFromDC', nArgs: 2, fn: () => 0x80004001 },
++    { name: 'RestoreAllSurfaces', nArgs: 0, fn: () => 0 },
++    { name: 'TestCooperativeLevel', nArgs: 0, fn: () => 0 },
++    { name: 'GetDeviceIdentifier', nArgs: 2, fn: () => 0x80004001 },
++    { name: 'StartModeTest', nArgs: 3, fn: () => 0 },
++    { name: 'EvaluateMode', nArgs: 2, fn: () => 0 },
++  ]);
++  const ddrawHandle = 0x6D640000; // fake module handle for ddraw.dll
++  if (runtime.win32) {
++    runtime.win32.loadedModules.set('ddraw.dll', ddrawHandle);
++    runtime.win32.moduleHandleToName.set(ddrawHandle, 'ddraw.dll');
++  }
++  thunks.register('ddraw.dll', 'DirectDrawCreateEx', () => {
++    // HRESULT DirectDrawCreateEx(GUID *lpGUID, void **lplpDD, REFIID iid, IUnknown *pUnkOuter)
++    const out = mem.arg(1);
++    const obj = com.createObject('IDirectDraw7', {}, 16);
++    if (out) mem.w32(out, obj);
++    log(`[DDRAW] DirectDrawCreateEx -> 0x${obj.toString(16)}`);
++    mem.retStdcall(0, 4);
++  }, 4);
++
+   M(0, 'QueryInterface', 2, (_, p) => { mem.w32(mem.arg(2), p); return 0; });
+   M(1, 'AddRef', 0, (s) => ++s._refCount);
+   M(2, 'Release', 0, (s) => Math.max(0, --s._refCount));
 diff --git a/src/runtime/import_worker.js b/src/runtime/import_worker.js
 index 6f6778b..1621305 100644
 --- a/src/runtime/import_worker.js
 +++ b/src/runtime/import_worker.js
-@@ -13,3 +13,3 @@ self.onmessage = async (ev) => {
+@@ -11,26 +11,49 @@ self.onmessage = async (ev) => {
+   const msg = ev.data || {};
+   try {
      if (msg.type === 'import-exe') {
 -      await handleImportExe(msg.file, msg.lzmaWasmUrl);
 +      await handleImportExe(msg.file, msg.lzmaWasmUrl, msg.fileUrl, msg.fileName, msg.fileSize);
      }
-@@ -20,3 +20,3 @@ self.onmessage = async (ev) => {
+   } catch (err) {
+     self.postMessage({ type: 'error', message: err?.message || String(err) });
+   }
+ };
  
 -async function handleImportExe(file, lzmaWasmUrl) {
 +async function handleImportExe(file, lzmaWasmUrl, fileUrl, fileName, fileSize) {
    self.postMessage({ type: 'progress', pct: 2, text: 'Reading installer...' });
-@@ -26,9 +26,32 @@ async function handleImportExe(file, lzmaWasmUrl) {
+   const lzmaResp = await fetch(lzmaWasmUrl);
+   if (!lzmaResp.ok) throw new Error(`Failed to fetch lzma_dec.wasm (HTTP ${lzmaResp.status})`);
+   const lzmaBytes = await lzmaResp.arrayBuffer();
  
 -  const reader = {
 -    size: file.size,
@@ -150,16 +314,44 @@ index 6f6778b..1621305 100644
 +    };
 +  }
  
-@@ -108,3 +131,3 @@ async function handleImportExe(file, lzmaWasmUrl) {
+   const installer = await openInnoSetupInstaller(reader, lzmaBytes);
+   self.postMessage({
+@@ -106,7 +129,7 @@ async function handleImportExe(file, lzmaWasmUrl) {
+   const manifest = buildManifestFromFileList(installedList);
+   const meta = {
      version: 1,
 -    sourceName: file.name,
 +    sourceName,
      installedAt: new Date().toISOString(),
+     fileCount: installedList.length,
+     totalBytes: installedList.reduce((a, f) => a + f.size, 0),
+diff --git a/src/runtime/inno_extractor.js b/src/runtime/inno_extractor.js
+index cbab630..8207a52 100644
+--- a/src/runtime/inno_extractor.js
++++ b/src/runtime/inno_extractor.js
+@@ -598,9 +598,13 @@ export async function openInnoSetupInstaller(reader, lzmaWasmBytes) {
+     // Patch Nadeo.ini in-memory with Distro=MILIN so offline/online profile & account creation work cleanly
+     if (entry.relPath.toLowerCase() === 'nadeo.ini') {
+       const txt = decLatin1.decode(out);
+-      if (!/distro\s*=/i.test(txt)) {
+-        out = new TextEncoder().encode(txt.trimEnd() + '\r\nDistro=MILIN\r\n');
++      let fixed = txt;
++      if (/^[ \t]*distro[ \t]*=/im.test(txt)) {
++        fixed = txt.replace(/^[ \t]*distro[ \t]*=[^\r\n]*/im, 'Distro=MILIN');
++      } else {
++        fixed = txt.replace(/[\r\n \t]+$/, '') + '\r\nDistro=MILIN\r\n';
+       }
++      if (fixed !== txt) out = new TextEncoder().encode(fixed);
+     }
+     return out;
+   };
 diff --git a/src/runtime/input_bridge.js b/src/runtime/input_bridge.js
 index 4a3c635..4ad3c31 100644
 --- a/src/runtime/input_bridge.js
 +++ b/src/runtime/input_bridge.js
-@@ -101,6 +101,11 @@ export function attachInputBridge(canvas, runtime) {
+@@ -99,21 +99,53 @@ export function attachInputBridge(canvas, runtime) {
+   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+ 
    // Direct touch -> mouse mapping on canvas so tapping TrackMania menus works immediately on iPhone/iPad
 -  const toTouchCoords = (touch) => {
 +  const toTouchCoords = (clientX, clientY) => {
@@ -174,7 +366,7 @@ index 4a3c635..4ad3c31 100644
 +    const x = Math.max(0, Math.min(canvas.width - 1, Math.round((clientX - left) * (canvas.width / Math.max(1, boxW)))));
 +    const y = Math.max(0, Math.min(canvas.height - 1, Math.round((clientY - top) * (canvas.height / Math.max(1, boxH)))));
      return { x, y, lParam: ((y & 0xFFFF) << 16) | (x & 0xFFFF) };
-@@ -108,2 +113,25 @@ export function attachInputBridge(canvas, runtime) {
+   };
    let activeCanvasTouchId = null;
 +  let canvasPressDown = false;
 +  let lastTouchClientX = null;
@@ -200,7 +392,7 @@ index 4a3c635..4ad3c31 100644
 +    lastTouchClientY = null;
 +  };
  
-@@ -111,7 +139,11 @@ export function attachInputBridge(canvas, runtime) {
+   canvas.addEventListener('touchstart', (e) => {
      if (runtime.openal) runtime.openal.unlock();
 -    if (activeCanvasTouchId !== null || e.changedTouches.length === 0) return;
 +    // Never scroll, zoom, or let the browser synthesize mouse events from touches.
@@ -215,14 +407,22 @@ index 4a3c635..4ad3c31 100644
 +    const { x, y, lParam } = toTouchCoords(t.clientX, t.clientY);
 +    canvasPressDown = true;
      if (runtime.win32) {
-@@ -139,3 +171,5 @@ export function attachInputBridge(canvas, runtime) {
+       runtime.win32.cursorX = x;
+       runtime.win32.cursorY = y;
+@@ -137,7 +169,9 @@ export function attachInputBridge(canvas, runtime) {
+       const t = e.changedTouches[i];
+       if (t.identifier !== activeCanvasTouchId) continue;
        e.preventDefault();
 -      const { x, y, lParam } = toTouchCoords(t);
 +      lastTouchClientX = t.clientX;
 +      lastTouchClientY = t.clientY;
 +      const { x, y, lParam } = toTouchCoords(t.clientX, t.clientY);
        if (runtime.win32) { runtime.win32.cursorX = x; runtime.win32.cursorY = y; }
-@@ -154,3 +188,8 @@ export function attachInputBridge(canvas, runtime) {
+       if (runtime.dinput) {
+         if (lastX !== null) {
+@@ -152,25 +186,123 @@ export function attachInputBridge(canvas, runtime) {
+   }, { passive: false });
+ 
    const endCanvasTouch = (e) => {
 -    if (activeCanvasTouchId === null) return;
 +    if (activeCanvasTouchId === null && !canvasPressDown) return;
@@ -232,7 +432,7 @@ index 4a3c635..4ad3c31 100644
 +      return;
 +    }
      for (let i = 0; i < e.changedTouches.length; i++) {
-@@ -158,13 +197,9 @@ export function attachInputBridge(canvas, runtime) {
+       const t = e.changedTouches[i];
        if (t.identifier !== activeCanvasTouchId) continue;
 -      activeCanvasTouchId = null;
        e.preventDefault();
@@ -252,7 +452,8 @@ index 4a3c635..4ad3c31 100644
 +    if (!e.touches || e.touches.length === 0) {
 +      endCanvasPress(null, null, e.timeStamp);
      }
-@@ -173,2 +208,99 @@ export function attachInputBridge(canvas, runtime) {
+   };
+   canvas.addEventListener('touchend', endCanvasTouch, { passive: false });
    canvas.addEventListener('touchcancel', endCanvasTouch, { passive: false });
 +  // Backup listeners: end the press even if the end event does not reach the canvas.
 +  window.addEventListener('touchend', endCanvasTouch, { passive: false, capture: true });
@@ -352,7 +553,11 @@ index 4a3c635..4ad3c31 100644
 +    isDown: function () { return pointerState.down; }
 +  };
  
-@@ -240,4 +372,6 @@ export function attachInputBridge(canvas, runtime) {
+   // Virtual key emitter for mobile touch joystick & action buttons (shares exact DirectInput8 + Win32 path)
+   const virtualDown = new Set();
+@@ -238,12 +370,15 @@ export function attachInputBridge(canvas, runtime) {
+ 
+   // Prevent stuck keys on tab switch / focus loss
    const releaseAll = () => {
 +    for (const code of Array.from(virtualDown)) setVirtualKey(code, false);
      virtualDown.clear();
@@ -360,7 +565,10 @@ index 4a3c635..4ad3c31 100644
 +    endCanvasPress(null, null, performance.now());
 +    pointerUp(performance.now());
      runtime.dinput?.releaseAllKeys();
-@@ -246,2 +380,3 @@ export function attachInputBridge(canvas, runtime) {
+     if (runtime.win32?.keyState) runtime.win32.keyState.fill(0);
+   };
    window.addEventListener('blur', releaseAll);
 +  window.addEventListener('pagehide', releaseAll);
    document.addEventListener('visibilitychange', () => {
+     if (document.hidden) releaseAll();
+   });

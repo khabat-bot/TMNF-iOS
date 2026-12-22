@@ -343,6 +343,17 @@ stored in this repo.
 ## Notes and limits
 
 - iOS 16.4+ is required (OPFS in `WKWebView`). Landscape only.
+- In-game texture quality: the game asks DirectDraw
+  (`IDirectDraw7::GetAvailableVidMem`) for video memory before it picks its
+  texture quality. The port reports a video memory budget per Quality setting
+  (Low 128 MB, Medium 256 MB, High 512 MB, Ultra 1024 MB) through a small
+  `ddraw.dll` shim in `src/runtime/d3d9.js`, so the game picks
+  `TextureQuality=High` even at the default Quality. Without it the game saw
+  about 4 MB and loaded the low-resolution (blurry) textures.
+- `Nadeo.ini`: the bundled 2.11.26 installer already ships `Distro=MILIN`. The
+  import step and the launch path (`ensureNadeoIniDistro` in `main.js`) also
+  rewrite the `Distro=` line to `MILIN`, so old OPFS installs that the game
+  reads as a different distribution are repaired without a re-import.
 - In the Simulator, game speed and WebGL2 support depend on the host Mac.
 - A real device needs testing for memory (the emulator, JIT and WebGL buffers
   all live in the WebContent process) and frame rate. If iOS kills the
