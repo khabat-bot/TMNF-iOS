@@ -293,6 +293,7 @@ final class TouchControlsView: UIView {
     var onToggleType: (() -> Void)?
     var onToggleFiles: (() -> Void)?
     var onTogglePageMenu: (() -> Void)?
+    var onToggleLog: (() -> Void)?
 
     private var specs: [ControlButtonSpec] = []
     private var buttons: [String: KeyButton] = [:]
@@ -311,6 +312,7 @@ final class TouchControlsView: UIView {
     private let steamButton = TouchControlsView.makePill("Steam")
     private let typeButton = TouchControlsView.makePill("Type")
     private let filesButton = TouchControlsView.makePill("Files")
+    private let logButton = TouchControlsView.makePill("Log")
     // One floating menu bar that holds all overlay controls. It can be
     // dragged anywhere on the screen, collapsed to a small handle, and its
     // position and collapsed state are saved.
@@ -322,7 +324,7 @@ final class TouchControlsView: UIView {
     private var menuCenterFraction: CGPoint?
     private let cursorView = PointerCursorView(frame: .zero)
 
-    private static let menuPillWidths: [CGFloat] = [52, 78, 100, 62, 50, 46, 52, 46, 46]
+    private static let menuPillWidths: [CGFloat] = [52, 78, 100, 62, 50, 46, 52, 46, 46, 44]
     private static let menuGripWidth: CGFloat = 12
     private static let menuCollapseWidth: CGFloat = 30
     private static let menuGap: CGFloat = 5
@@ -715,6 +717,10 @@ final class TouchControlsView: UIView {
         onToggleFiles?()
     }
 
+    @objc private func handleLogTap() {
+        onToggleLog?()
+    }
+
     private func saveSpecs() {
         ControlButtonSpec.save(specs)
     }
@@ -1041,7 +1047,7 @@ final class TouchControlsView: UIView {
         expandButton.backgroundColor = UIColor(white: 0.04, alpha: 0.72)
         expandButton.layer.borderColor = UIColor(white: 1, alpha: 0.28).cgColor
 
-        let pills = [setupButton, keysButton, fpsButton, pointerButton, moreButton, editButton, steamButton, typeButton, filesButton, collapseButton]
+        let pills = [setupButton, keysButton, fpsButton, pointerButton, moreButton, editButton, steamButton, typeButton, filesButton, logButton, collapseButton]
         let widths = Self.menuPillWidths + [Self.menuCollapseWidth]
         for pill in pills {
             pill.translatesAutoresizingMaskIntoConstraints = false
@@ -1052,7 +1058,7 @@ final class TouchControlsView: UIView {
         }
         menuGrip.widthAnchor.constraint(equalToConstant: Self.menuGripWidth).isActive = true
 
-        let stack = UIStackView(arrangedSubviews: [menuGrip, setupButton, keysButton, fpsButton, pointerButton, moreButton, editButton, steamButton, typeButton, filesButton, collapseButton])
+        let stack = UIStackView(arrangedSubviews: [menuGrip, setupButton, keysButton, fpsButton, pointerButton, moreButton, editButton, steamButton, typeButton, filesButton, logButton, collapseButton])
         stack.axis = .horizontal
         stack.alignment = .center
         stack.spacing = Self.menuGap
@@ -1074,6 +1080,7 @@ final class TouchControlsView: UIView {
         steamButton.addTarget(self, action: #selector(handleSteamTap), for: .touchUpInside)
         typeButton.addTarget(self, action: #selector(handleTypeTap), for: .touchUpInside)
         filesButton.addTarget(self, action: #selector(handleFilesTap), for: .touchUpInside)
+        logButton.addTarget(self, action: #selector(handleLogTap), for: .touchUpInside)
         collapseButton.addTarget(self, action: #selector(handleCollapseTap), for: .touchUpInside)
         expandButton.addTarget(self, action: #selector(handleExpandTap), for: .touchUpInside)
 

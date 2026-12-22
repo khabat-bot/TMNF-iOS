@@ -159,6 +159,12 @@ servers and game servers.
   uploads while lighting is off, hidden stats DOM updates skipped, one click
   per cursor tap (debounced), Web Audio context resume after app switches
   (paired with the Swift audio session/interruption handling).
+- `scripts/apply_web_fixes_r10.mjs` - round 10 follow-up: render-target
+  readbacks are cached per frame/epoch so repeated flare checks do one GPU
+  sync (one full read, then CPU slices), the GPU sync count is in the FPS
+  alert, and the page records an optional session log (off by default; Log
+  pill + `App/LogPanelView.swift` with Share) of startup, VFS opens/misses,
+  texture creation, shader errors, audio state and the frame profile.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).

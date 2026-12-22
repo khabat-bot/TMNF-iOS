@@ -19,6 +19,9 @@ final class GameViewController: UIViewController {
     private var typePanel: TypePanelView!
     /// Car skins / mods / GameData files panel ("Files" pill).
     private var filesPanel: FilesPanelView!
+    private var logPanel: LogPanelView!
+    private var logEnabled = false
+    private var logPollCounter = 0
     private var addonPickerActive = false
     private var pendingAddonKind = "skin"
     private var pendingAddonOverride = ""
@@ -38,7 +41,9 @@ final class GameViewController: UIViewController {
     private var measuredDraws: Double = 0
     private var measuredUploads: Int = 0
     private var measuredReadbacks: Int = 0
+    private var measuredReadbackSyncs: Int = 0
     private var missingTextures: [String] = []
+    private var unknownFormats: [String] = []
 
     private var exeURL: URL?
     private var exeScopeActive = false
@@ -180,6 +185,7 @@ final class GameViewController: UIViewController {
         overlay.onToggleSteam = { [weak self] in self?.toggleSteamPanel() }
         overlay.onToggleType = { [weak self] in self?.toggleTypePanel() }
         overlay.onToggleFiles = { [weak self] in self?.toggleFilesPanel() }
+        overlay.onToggleLog = { [weak self] in self?.toggleLogPanel() }
         overlay.onTogglePageMenu = { [weak self] in self?.togglePageMenu() }
         self.overlay = overlay
         overlay.setFpsTitle(fpsTitle())
@@ -219,6 +225,28 @@ final class GameViewController: UIViewController {
         }
         filesPanel = files
         view.addSubview(files)
+
+        let logger = LogPanelView(frame: .zero)
+        logger.isHidden = true
+        logger.onToggle = { [weak self] on in
+            guard let self = self else { return }
+            self.logEnabled = on
+            self.evaluateTouch("window.__tmnfLogSet && window.__tmnfLogSet(\(on ? "true" : "false"));")
+            self.refreshLog()
+        }
+        logger.onClear = { [weak self] in
+            guard let self = self else { return }
+            self.evaluateTouch("window.__tmnfLogClear && window.__tmnfLogClear();")
+            self.logPanel.setText("")
+        }
+        logger.onShare = { [weak self] text in
+            self?.shareLog(text)
+        }
+        logger.onClose = { [weak self] in
+            self?.logPanel.isHidden = true
+        }
+        logPanel = logger
+        view.addSubview(logger)
 
         // A tap outside the Type panel closes the iPhone keyboard.
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleOutsideTap(_:)))
@@ -261,6 +289,7 @@ final class GameViewController: UIViewController {
         layoutSteamPanel()
         typePanel?.place(in: view.bounds, safeInsets: view.safeAreaInsets)
         filesPanel?.place(in: view.bounds, safeInsets: view.safeAreaInsets)
+        logPanel?.place(in: view.bounds, safeInsets: view.safeAreaInsets)
     }
 
     private func layoutSteamPanel() {
@@ -357,6 +386,59 @@ final class GameViewController: UIViewController {
         panel.setMessage(nil, error: false)
         panel.isHidden = true
         view.endEditing(true)
+    }
+
+    // MARK: - Session log panel
+
+    /// Opens the log panel and starts recording (logging is off by default).
+    /// Tapping the Log pill again stops recording and hides the panel.
+    private func toggleLogPanel() {
+        guard let panel = logPanel else { return }
+        if panel.isHidden {
+            closeTypePanel()
+            closeFilesPanel()
+            steamPanel?.isHidden = true
+            closePageMenu()
+            view.endEditing(true)
+            panel.place(in: view.bounds, safeInsets: view.safeAreaInsets)
+            panel.isHidden = false
+            if !logEnabled {
+                logEnabled = true
+                panel.setLogging(true)
+                evaluateTouch("window.__tmnfLogSet && window.__tmnfLogSet(true);")
+            }
+            refreshLog()
+        } else {
+            panel.isHidden = true
+            if logEnabled {
+                logEnabled = false
+                panel.setLogging(false)
+                evaluateTouch("window.__tmnfLogSet && window.__tmnfLogSet(false);")
+            }
+        }
+    }
+
+    private func refreshLog() {
+        guard webView != nil, let panel = logPanel, !panel.isHidden else { return }
+        webView.evaluateJavaScript("(function(){try{return window.__tmnfLogGet ? window.__tmnfLogGet() : '';}catch(e){return '';}})()") { [weak panel] value, _ in
+            guard let panel = panel, let text = value as? String else { return }
+            panel.setText(text)
+        }
+    }
+
+    private func shareLog(_ text: String) {
+        let body = text.isEmpty ? "No log lines recorded yet." : text
+        let sheet = UIActivityViewController(activityItems: [body], applicationActivities: nil)
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = logPanel
+            pop.sourceRect = logPanel.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func logEvent(_ name: String) {
+        guard logEnabled else { return }
+        evaluateTouch("window.__tmnfLogEvent && window.__tmnfLogEvent('app', '\(name)');")
     }
 
     /// Closes the page's own settings drawer (graphics, sound, stats, pause).
@@ -636,6 +718,7 @@ final class GameViewController: UIViewController {
     // MARK: - App state
 
     @objc private func appWillResignActive() {
+        logEvent("background")
         releaseAllKeys()
         pointerRelease()
         steam.setAppActive(false)
@@ -672,12 +755,18 @@ final class GameViewController: UIViewController {
             self.measuredDraws = (obj["drawsPerFrame"] as? NSNumber)?.doubleValue ?? 0
             self.measuredUploads = (obj["texUploads"] as? NSNumber)?.intValue ?? 0
             self.measuredReadbacks = (obj["readbacks"] as? NSNumber)?.intValue ?? 0
-            if let diag = root["diag"] as? [String: Any], let missing = diag["missing"] as? [String] {
-                self.missingTextures = missing
+            self.measuredReadbackSyncs = (obj["readbackSyncs"] as? NSNumber)?.intValue ?? 0
+            if let diag = root["diag"] as? [String: Any] {
+                if let missing = diag["missing"] as? [String] { self.missingTextures = missing }
+                if let formats = diag["formats"] as? [String] { self.unknownFormats = formats }
             }
             let started = (root["started"] as? Bool) ?? ((root["started"] as? NSNumber)?.boolValue ?? self.gameStarted)
             self.updateGameStarted(started)
             self.overlay?.setFpsTitle(self.fpsTitle())
+            if let panel = self.logPanel, !panel.isHidden {
+                self.logPollCounter += 1
+                if self.logPollCounter % 2 == 0 { self.refreshLog() }
+            }
         }
     }
 
@@ -700,10 +789,15 @@ final class GameViewController: UIViewController {
             text += String(format: " Draws/frame: %.0f.", measuredDraws)
         }
         if measuredUploads > 0 || measuredReadbacks > 0 {
-            text += " Texture uploads: \(measuredUploads), readbacks: \(measuredReadbacks)."
+            text += " Texture uploads: \(measuredUploads), readbacks: \(measuredReadbacks) (\(measuredReadbackSyncs) GPU sync)."
         }
         if !missingTextures.isEmpty {
             text += " Missing textures: " + missingTextures.prefix(3).joined(separator: ", ")
+        } else {
+            text += " Missing textures: unknown (no file-open miss; decode/format/packed resource)."
+        }
+        if !unknownFormats.isEmpty {
+            text += " Unknown formats: " + unknownFormats.prefix(3).joined(separator: ", ")
         }
         text += " 60 is the default."
         return text
@@ -759,6 +853,7 @@ final class GameViewController: UIViewController {
     }
 
     @objc private func appDidBecomeActive() {
+        logEvent("foreground")
         server.ensureRunning()
         relay.start()
         steam.setAppActive(true)
