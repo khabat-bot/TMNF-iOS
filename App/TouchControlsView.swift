@@ -753,21 +753,18 @@ final class TouchControlsView: UIView {
         clampCursor()
         showCursor()
         onPointerSetPos?(cursorPoint)
-        let sinceLastTap = touch.timestamp - padTapTime
-        if padTapTime > 0 && sinceLastTap >= 0 && sinceLastTap < 0.35 {
-            // A second quick press can start a drag. Do not press the mouse
-            // button until the finger moves: a click followed by a quick move
-            // must be one click, not a second click at the move's start.
-            padQuickDragArmed = true
-        } else {
-            let work = DispatchWorkItem { [weak self] in
-                guard let self = self, let owner = self.padTouch, owner === touch, !self.padTouchMoved else { return }
-                // Press and hold, then slide, gives a mouse drag.
-                self.startPadDrag()
-            }
-            padHoldWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+        // A press-and-hold (0.45 s) then slide gives a mouse drag. A quick
+        // press followed by movement only moves the cursor: a click followed
+        // by a quick move must be one click, not a second click at the move's
+        // start (so the quick press does not press the mouse button at all).
+        padQuickDragArmed = false
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, let owner = self.padTouch, owner === touch, !self.padTouchMoved else { return }
+            // Press and hold, then slide, gives a mouse drag.
+            self.startPadDrag()
         }
+        padHoldWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -792,10 +789,6 @@ final class TouchControlsView: UIView {
             padTouchMoved = true
             padHoldWork?.cancel()
             padHoldWork = nil
-        }
-        if padQuickDragArmed && !padDragging && padTouchMoved {
-            padQuickDragArmed = false
-            startPadDrag()
         }
         if dx != 0 || dy != 0 {
             moveCursor(dx: dx, dy: dy)

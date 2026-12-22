@@ -213,6 +213,15 @@ servers and game servers.
   state, alpha test, cull) are counted per 500 ms instead of logged on
   every change; the GL info and raw bytes are logged once logging is on;
   the app version is `0.15 (15)`.
+- `scripts/apply_web_fixes_r16.mjs` - round 16 follow-up: while logging is
+  on every WebGL2 method is wrapped so the first call that sets a GL
+  error is logged with its arguments (`[gl] error 0x… after <call>(…)`);
+  the direct MSAA → canvas blit drains old errors first, requires equal
+  sizes and logs its own failure; float render-target mipmap generation
+  is skipped when float render targets are unsupported; the FPS alert
+  shows readbacks per frame; the app version is `0.16 (16)` (cursor mode:
+  a quick press after a tap only moves the cursor, so click-then-quick-move
+  is one click; press-and-hold then slide still drags).
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).

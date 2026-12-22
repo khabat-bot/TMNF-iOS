@@ -48,6 +48,10 @@ final class GameViewController: UIViewController {
     private var measuredReadbackSyncs: Int = 0
     private var measuredRbSlices: Int = 0
     private var measuredRbFull: Int = 0
+    private var measuredRbPerFrame: Double = 0
+    private var measuredRbSyncPerFrame: Double = 0
+    private var measuredRbFullPerFrame: Double = 0
+    private var measuredRbSlicePerFrame: Double = 0
     private var measuredD3d9Ms: Double = 0
     private var measuredGlDrawMs: Double = 0
     private var measuredFlushMs: Double = 0
@@ -789,6 +793,10 @@ final class GameViewController: UIViewController {
             self.measuredReadbackSyncs = (obj["readbackSyncs"] as? NSNumber)?.intValue ?? 0
             self.measuredRbSlices = (obj["rbSlices"] as? NSNumber)?.intValue ?? 0
             self.measuredRbFull = (obj["rbFull"] as? NSNumber)?.intValue ?? 0
+            self.measuredRbPerFrame = (obj["readbacksPerFrame"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredRbSyncPerFrame = (obj["rbSyncPerFrame"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredRbFullPerFrame = (obj["rbFullPerFrame"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredRbSlicePerFrame = (obj["rbSlicePerFrame"] as? NSNumber)?.doubleValue ?? 0
             self.measuredD3d9Ms = (obj["d3d9Ms"] as? NSNumber)?.doubleValue ?? 0
             self.measuredGlDrawMs = (obj["glDrawMs"] as? NSNumber)?.doubleValue ?? 0
             self.measuredFlushMs = (obj["flushMs"] as? NSNumber)?.doubleValue ?? 0
@@ -848,7 +856,7 @@ final class GameViewController: UIViewController {
         if measuredDraws > 0 {
             text += String(format: " Draws/frame: %.0f.", measuredDraws)
         }
-        text += " Texture uploads: \(measuredUploads), readbacks: \(measuredReadbacks) (\(measuredReadbackSyncs) GPU sync, \(measuredRbSlices) sliced, \(measuredRbFull) full reads)."
+        text += String(format: " Texture uploads: %d, readbacks/frame: %.2f (%.2f GPU sync, %.2f sliced, %.2f full reads; %d in 0.5 s).", measuredUploads, measuredRbPerFrame, measuredRbSyncPerFrame, measuredRbSlicePerFrame, measuredRbFullPerFrame, measuredReadbacks)
         if measuredCanvasW > 0 {
             text += " Canvas: \(measuredCanvasW)x\(measuredCanvasH)."
         }
