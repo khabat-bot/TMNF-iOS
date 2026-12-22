@@ -358,6 +358,22 @@ servers and game servers.
   in the Test switches (`?cover=0..63`); the `[fps]` line and the rAF
   cadence drop mark add `cover=`, the `native ui` mark and the web view
   config mark add the cover mode; the app version is `0.31 (31)`.
+- `scripts/apply_web_fixes_r32.mjs` - round 32 follow-up: the new v0.30
+  report says the Log → Share → close trick no longer works, and loading
+  or retrying a map brings fps back to 60 for a while, so the stall test
+  replaces the cover as the default (the cover is off by default now).
+  On the fps drop (fps was 55+ and is now below 45, latched until 55+
+  again) and/or every 15 s the page stalls: default kind "pause rAF loop"
+  stops stepping and presenting for 1.5 s (the last frame stays on
+  screen; no rAF is scheduled during the stall, then it resumes), kind
+  "busy main thread" blocks the thread in a `while` loop, kind "hide
+  canvas" sets `canvas.style.visibility = 'hidden'` for the time and
+  restores it. Each stall logs `[mark] stall k=… ms=… fpsBefore=… kind=…
+  why=…` and `[mark] stall done k=… ms=…`; live switches "Stall: pause
+  rAF loop (frozen frame)", "Stall: busy main thread (while loop)",
+  "Stall: hide canvas (visibility hidden)", "Stall: 1.5 s", "Stall: 1 s",
+  "Stall: 300 ms", "Stall: 100 ms", "Stall: on fps drop" and "Stall:
+  every 15 s" in the Test switches; the app version is `0.32 (32)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).

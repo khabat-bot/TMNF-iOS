@@ -125,9 +125,10 @@ final class GameViewController: UIViewController {
     /// (black if the snapshot fails; takes priority over 1), 4 = webView
     /// isHidden = true for 50 ms, 8 = webView.alpha = 0 for 50 ms,
     /// 16 = run every 15 s, 32 = run when fps drops below 50 (once per
-    /// drop, after fps was 58 or more). Default 49 (black cover, every
-    /// 15 s, on drop). Live-switchable or ?cover=0..63.
-    private var coverMode = 49
+    /// drop, after fps was 58 or more). Off by default from round 32 (the
+    /// page stall test is the default; tick the cover switches to try the
+    /// cover). Live-switchable or ?cover=0..63.
+    private var coverMode = 0
     private var coverTimer: Timer?
     private var coverView: UIView?
     private var coverActive = false
