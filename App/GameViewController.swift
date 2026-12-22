@@ -458,13 +458,17 @@ final class GameViewController: UIViewController {
 
     private func refreshLog() {
         guard webView != nil, let panel = logPanel, !panel.isHidden else { return }
-        webView.evaluateJavaScript("(function(){try{return window.__tmnfLogGet ? window.__tmnfLogGet() : '';}catch(e){return '';}})()") { [weak panel] value, _ in
+        let t0 = CFAbsoluteTimeGetCurrent()
+        webView.evaluateJavaScript("(function(){try{return window.__tmnfLogGet ? window.__tmnfLogGet() : '';}catch(e){return '';}})()") { [weak self, weak panel] value, _ in
             guard let panel = panel, let text = value as? String else { return }
+            let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000
             panel.setText(text)
+            if ms > 150 { self?.logMark(String(format: "slow refreshLog %.0f ms (%d chars)", ms, text.count)) }
         }
     }
 
     private func shareLog(_ text: String) {
+        logMark("shareLog")
         let body = text.isEmpty ? "No log lines recorded yet." : text
         let sheet = UIActivityViewController(activityItems: [body], applicationActivities: nil)
         if let pop = sheet.popoverPresentationController {
@@ -477,6 +481,14 @@ final class GameViewController: UIViewController {
     private func logEvent(_ name: String) {
         guard logEnabled else { return }
         evaluateTouch("window.__tmnfLogEvent && window.__tmnfLogEvent('app', '\(name)');")
+    }
+
+    /// One-shot native marks for the session log: the last [mark] line before
+    /// an fps drop names the job that ran at that moment.
+    private func logMark(_ name: String) {
+        guard logEnabled else { return }
+        let clean = name.replacingOccurrences(of: "'", with: "")
+        evaluateTouch("window.__tmnfLogEvent && window.__tmnfLogEvent('mark', 'native \(clean)');")
     }
 
     /// Closes the page's own settings drawer (graphics, sound, stats, pause).
@@ -651,6 +663,7 @@ final class GameViewController: UIViewController {
     // MARK: - Web page
 
     private func loadGamePage() {
+        logMark("loadGamePage")
         var comps = URLComponents()
         comps.scheme = "http"
         comps.host = "127.0.0.1"
@@ -757,6 +770,7 @@ final class GameViewController: UIViewController {
 
     @objc private func appWillResignActive() {
         logEvent("background")
+        logMark("resignActive")
         releaseAllKeys()
         pointerRelease()
         steam.setAppActive(false)
@@ -781,8 +795,12 @@ final class GameViewController: UIViewController {
 
     private func pollPerf() {
         let js = "(function(){try{return JSON.stringify({perf:window.__tmnfPerf||null,diag:window.__tmnfDiag||null,started:!!(function(){var o=document.getElementById('overlay');return o&&o.classList.contains('hidden');})()});}catch(e){return '';}})()"
+        let t0 = CFAbsoluteTimeGetCurrent()
         webView.evaluateJavaScript(js) { [weak self] value, _ in
-            guard let self = self, let text = value as? String, !text.isEmpty,
+            guard let self = self else { return }
+            let pollMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+            if pollMs > 150 { self.logMark(String(format: "slow pollPerf %.0f ms", pollMs)) }
+            guard let text = value as? String, !text.isEmpty,
                   let data = text.data(using: .utf8),
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             let obj = (root["perf"] as? [String: Any]) ?? [:]
@@ -935,6 +953,7 @@ final class GameViewController: UIViewController {
 
     @objc private func appDidBecomeActive() {
         logEvent("foreground")
+        logMark("becomeActive")
         server.ensureRunning()
         relay.start()
         steam.setAppActive(true)
@@ -945,6 +964,7 @@ final class GameViewController: UIViewController {
     /// Reactivates the audio session and resumes the game's Web Audio context
     /// after the app comes back from the background or an interruption.
     private func resumeAudio() {
+        logMark("resumeAudio")
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
@@ -963,6 +983,7 @@ final class GameViewController: UIViewController {
 
     @objc private func lowMemoryWarning() {
         logEvent("low memory warning")
+        logMark("lowMemoryWarning")
     }
 
     // MARK: - Native setup exe picker

@@ -269,6 +269,18 @@ servers and game servers.
   occlusion test is restored (the round 22 query/readback-off test mode
   now only turns on with `?noocc=1` / `__tmnfTestNoOcc`); the app version
   is `0.23 (23)`.
+- `scripts/apply_web_fixes_r24.mjs` - round 24 follow-up: `[mark]` lines at
+  the start of every candidate one-shot job (page launch steps, boot
+  preload, background warm preload, VFS writes / OPFS saves, long timers,
+  slow VFS reads, native page load / foreground / audio / slow polls, D3D9
+  CreateDevice / Reset / Present resume gap, Win32 CreateThread /
+  SetTimer / WriteFile / MapViewOfFile / long Sleep); live test switches
+  for occlusion queries, render-target readback and the VAO cache (page
+  menu drawer checkboxes, `noq`/`norb`/`novc` URL params and
+  `window.__tmnfSetFlags`) so they can be toggled mid-race; the MSAA
+  (anti-aliasing) switch is back to the user's setting for every
+  resolution with its default unchanged, and the flare occlusion test is
+  on by default; the app version is `0.24 (24)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
