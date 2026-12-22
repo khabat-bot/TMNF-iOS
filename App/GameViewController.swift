@@ -46,6 +46,16 @@ final class GameViewController: UIViewController {
     private var measuredUploads: Int = 0
     private var measuredReadbacks: Int = 0
     private var measuredReadbackSyncs: Int = 0
+    private var measuredRbSlices: Int = 0
+    private var measuredRbFull: Int = 0
+    private var measuredD3d9Ms: Double = 0
+    private var measuredGlDrawMs: Double = 0
+    private var measuredFlushMs: Double = 0
+    private var measuredShaderMs: Double = 0
+    private var measuredTexMs: Double = 0
+    private var measuredCanvasCopies: Int = 0
+    private var measuredCanvasW: Int = 0
+    private var measuredCanvasH: Int = 0
     private var missingTextures: [String] = []
     private var unknownFormats: [String] = []
 
@@ -242,7 +252,8 @@ final class GameViewController: UIViewController {
         logger.onToggle = { [weak self] on in
             guard let self = self else { return }
             self.logEnabled = on
-            self.evaluateTouch("window.__tmnfLogSet && window.__tmnfLogSet(\(on ? "true" : "false"));")
+            let ver = self.appVersion.replacingOccurrences(of: "'", with: "")
+            self.evaluateTouch("window.__tmnfLogSet && window.__tmnfLogSet(\(on ? "true" : "false"), '\(ver)');")
             self.refreshLog()
         }
         logger.onClear = { [weak self] in
@@ -281,6 +292,7 @@ final class GameViewController: UIViewController {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(didReceiveMemoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         audioObserver = center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             self?.handleAudioInterruption(note)
         }
@@ -767,6 +779,16 @@ final class GameViewController: UIViewController {
             self.measuredUploads = (obj["texUploads"] as? NSNumber)?.intValue ?? 0
             self.measuredReadbacks = (obj["readbacks"] as? NSNumber)?.intValue ?? 0
             self.measuredReadbackSyncs = (obj["readbackSyncs"] as? NSNumber)?.intValue ?? 0
+            self.measuredRbSlices = (obj["rbSlices"] as? NSNumber)?.intValue ?? 0
+            self.measuredRbFull = (obj["rbFull"] as? NSNumber)?.intValue ?? 0
+            self.measuredD3d9Ms = (obj["d3d9Ms"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredGlDrawMs = (obj["glDrawMs"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredFlushMs = (obj["flushMs"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredShaderMs = (obj["shaderMs"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredTexMs = (obj["texMs"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredCanvasCopies = (obj["canvasCopies"] as? NSNumber)?.intValue ?? 0
+            self.measuredCanvasW = (obj["canvasW"] as? NSNumber)?.intValue ?? 0
+            self.measuredCanvasH = (obj["canvasH"] as? NSNumber)?.intValue ?? 0
             self.measuredFrameMs = (obj["frameMs"] as? NSNumber)?.doubleValue ?? 0
             self.measuredCallbackMs = (obj["callbackMs"] as? NSNumber)?.doubleValue ?? 0
             self.measuredOutsideMs = (obj["outsideMs"] as? NSNumber)?.doubleValue ?? 0
@@ -804,10 +826,19 @@ final class GameViewController: UIViewController {
             text += String(format: " Frame: %.1f ms (callback %.1f, outside %.1f).", measuredFrameMs, measuredCallbackMs, measuredOutsideMs)
         }
         text += String(format: " Game step: %.1f ms. Present: %.1f ms. ReadPixels: %.1f ms.", measuredStepMs, measuredPresentMs, measuredReadPixelMs)
+        if measuredD3d9Ms > 0 || measuredGlDrawMs > 0 || measuredFlushMs > 0 || measuredShaderMs > 0 || measuredTexMs > 0 {
+            text += String(format: " Cost: d3d9 %.1f ms, glDraw %.1f ms, flush %.1f ms, shader %.1f ms, tex %.1f ms.", measuredD3d9Ms, measuredGlDrawMs, measuredFlushMs, measuredShaderMs, measuredTexMs)
+        }
         if measuredDraws > 0 {
             text += String(format: " Draws/frame: %.0f.", measuredDraws)
         }
-        text += " Texture uploads: \(measuredUploads), readbacks: \(measuredReadbacks) (\(measuredReadbackSyncs) GPU sync)."
+        text += " Texture uploads: \(measuredUploads), readbacks: \(measuredReadbacks) (\(measuredReadbackSyncs) GPU sync, \(measuredRbSlices) sliced, \(measuredRbFull) full reads)."
+        if measuredCanvasW > 0 {
+            text += " Canvas: \(measuredCanvasW)x\(measuredCanvasH)."
+        }
+        if measuredCanvasCopies > 0 {
+            text += " Canvas copies: \(measuredCanvasCopies)."
+        }
         if !missingTextures.isEmpty {
             text += " Missing textures: " + missingTextures.prefix(3).joined(separator: ", ")
         } else {
@@ -890,8 +921,15 @@ final class GameViewController: UIViewController {
     private func handleAudioInterruption(_ note: Notification) {
         let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue ?? 0
         if type == AVAudioSession.InterruptionType.ended.rawValue {
+            logEvent("audio interruption ended")
             resumeAudio()
+        } else {
+            logEvent("audio interruption began")
         }
+    }
+
+    @objc private func didReceiveMemoryWarning() {
+        logEvent("low memory warning")
     }
 
     // MARK: - Native setup exe picker

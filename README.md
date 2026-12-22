@@ -192,6 +192,18 @@ servers and game servers.
   (`D3DSPC_LE=5` is `<=`, `D3DSPC_NE=6` is `!=`), and the full
   SetLight struct, SetMaterial, render-state lighting and compiled shader
   versions/constant counts are logged; the app version is `0.13 (13)`.
+- `scripts/apply_web_fixes_r14.mjs` - round 14 follow-up: each render
+  target is read back at most once per frame (one GPU sync, then CPU
+  slices) and every readback is tagged with the D3D9 call, surface, size
+  and rect (repeats counted every 500 ms); the log and FPS alert show the
+  per-frame cost breakdown (d3d9 JS calls, gl.draw*, flush, shader
+  compile/link, texture decode/upload), canvas size/DPR, GL renderer and
+  vendor, page-level canvas copies, new/incomplete FBOs and buffer
+  allocations, texture format counts and checker-like / all-black uploads;
+  SetLight/LightEnable are sampled every 3 s with raw D3DLIGHT9 bytes; the
+  160 KB cap drops noisy [light]/[perf]/[vfs] lines first; app events now
+  include low memory warnings and audio interruptions, and each log
+  session starts with the app version; the app version is `0.14 (14)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
