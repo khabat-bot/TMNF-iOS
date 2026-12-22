@@ -204,6 +204,15 @@ servers and game servers.
   160 KB cap drops noisy [light]/[perf]/[vfs] lines first; app events now
   include low memory warnings and audio interruptions, and each log
   session starts with the app version; the app version is `0.14 (14)`.
+- `scripts/apply_web_fixes_r15.mjs` - round 15 follow-up: the perf line
+  every 500 ms includes the live GL counts (textures + MB, buffers, VAOs,
+  programs, framebuffers, queries) to spot per-map accumulation; FFP and
+  shader draws are counted on the actual draw calls (`ffpDraws`,
+  `shaderDraws`, `progSwitches`); RS lighting, SetMaterial and the draw
+  configuration (texture stage ops, bound texture mask, blend and depth
+  state, alpha test, cull) are counted per 500 ms instead of logged on
+  every change; the GL info and raw bytes are logged once logging is on;
+  the app version is `0.15 (15)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).

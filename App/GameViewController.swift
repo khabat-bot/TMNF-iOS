@@ -56,6 +56,14 @@ final class GameViewController: UIViewController {
     private var measuredCanvasCopies: Int = 0
     private var measuredCanvasW: Int = 0
     private var measuredCanvasH: Int = 0
+    private var measuredGlTex: Int = 0
+    private var measuredGlTexMB: Double = 0
+    private var measuredGlBuf: Int = 0
+    private var measuredGlVao: Int = 0
+    private var measuredGlProg: Int = 0
+    private var measuredGlProgs: Int = 0
+    private var measuredGlFbo: Int = 0
+    private var measuredGlQuery: Int = 0
     private var missingTextures: [String] = []
     private var unknownFormats: [String] = []
 
@@ -789,6 +797,14 @@ final class GameViewController: UIViewController {
             self.measuredCanvasCopies = (obj["canvasCopies"] as? NSNumber)?.intValue ?? 0
             self.measuredCanvasW = (obj["canvasW"] as? NSNumber)?.intValue ?? 0
             self.measuredCanvasH = (obj["canvasH"] as? NSNumber)?.intValue ?? 0
+            self.measuredGlTex = (obj["glTex"] as? NSNumber)?.intValue ?? 0
+            self.measuredGlTexMB = (obj["glTexMB"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredGlBuf = (obj["glBuf"] as? NSNumber)?.intValue ?? 0
+            self.measuredGlVao = (obj["glVao"] as? NSNumber)?.intValue ?? 0
+            self.measuredGlProg = (obj["glProg"] as? NSNumber)?.intValue ?? 0
+            self.measuredGlProgs = (obj["glProgs"] as? NSNumber)?.intValue ?? 0
+            self.measuredGlFbo = (obj["glFbo"] as? NSNumber)?.intValue ?? 0
+            self.measuredGlQuery = (obj["glQuery"] as? NSNumber)?.intValue ?? 0
             self.measuredFrameMs = (obj["frameMs"] as? NSNumber)?.doubleValue ?? 0
             self.measuredCallbackMs = (obj["callbackMs"] as? NSNumber)?.doubleValue ?? 0
             self.measuredOutsideMs = (obj["outsideMs"] as? NSNumber)?.doubleValue ?? 0
@@ -838,6 +854,9 @@ final class GameViewController: UIViewController {
         }
         if measuredCanvasCopies > 0 {
             text += " Canvas copies: \(measuredCanvasCopies)."
+        }
+        if measuredGlTex > 0 || measuredGlProgs > 0 {
+            text += " Live GL: tex \(measuredGlTex) (\(measuredGlTexMB) MB), buf \(measuredGlBuf), vao \(measuredGlVao), prog \(measuredGlProg)/\(measuredGlProgs), fbo \(measuredGlFbo), q \(measuredGlQuery)."
         }
         if !missingTextures.isEmpty {
             text += " Missing textures: " + missingTextures.prefix(3).joined(separator: ", ")
