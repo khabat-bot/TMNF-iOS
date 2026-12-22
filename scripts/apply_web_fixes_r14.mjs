@@ -750,14 +750,16 @@ replaceOnce(
 
 replaceOnce(
   'src/runtime/webgl2_renderer.js',
-  'renderer: new frame counter in Present + flush time + GL error check',
+  'renderer: new frame counter in Present',
   `  present(dev) {
     const gl = this.gl;
+    const tPresent = performance.now();
     const st = this._st;
     if (this.backFbo) {`,
   `  present(dev) {
     this._frameId = (this._frameId || 0) + 1;
     const gl = this.gl;
+    const tPresent = performance.now();
     const st = this._st;
     if (this.backFbo) {`,
 );
@@ -769,6 +771,7 @@ replaceOnce(
       gl.flush();
     }
     this.stats.drawsThisFrame = 0;
+    this.stats.presentMs = performance.now() - tPresent;
   }`,
   `      // Kick Metal/ANGLE command buffer submission immediately (non-blocking) for lower GPU present latency
       const tFlush = performance.now();
@@ -780,6 +783,7 @@ replaceOnce(
       }
     }
     this.stats.drawsThisFrame = 0;
+    this.stats.presentMs = performance.now() - tPresent;
   }`,
 );
 
