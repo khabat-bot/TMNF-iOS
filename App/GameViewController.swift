@@ -72,6 +72,12 @@ final class GameViewController: UIViewController {
         view.backgroundColor = .black
 
         keysVisible = UserDefaults.standard.object(forKey: "keysVisible") as? Bool ?? true
+        // Round 12: the saved limit read 120 while the default and the
+        // requested option is 60; reset it once to 60.
+        if !UserDefaults.standard.bool(forKey: "fpsLimit60Migrated") {
+            UserDefaults.standard.set(true, forKey: "fpsLimit60Migrated")
+            UserDefaults.standard.set(60, forKey: "fpsLimit")
+        }
         if UserDefaults.standard.object(forKey: "fpsLimit") != nil {
             fpsLimit = UserDefaults.standard.integer(forKey: "fpsLimit")
         }

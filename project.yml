@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.11"
-    CURRENT_PROJECT_VERSION: "11"
+    MARKETING_VERSION: "0.12"
+    CURRENT_PROJECT_VERSION: "12"
     DEVELOPMENT_TEAM: ""
 targets:
   TMNF:
@@ -26,8 +26,8 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: TMNF
-        CFBundleShortVersionString: "0.11"
-        CFBundleVersion: "11"
+        CFBundleShortVersionString: "0.12"
+        CFBundleVersion: "12"
         UIRequiresFullScreen: true
         UILaunchScreen: {}
         UIStatusBarHidden: true

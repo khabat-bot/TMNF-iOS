@@ -172,6 +172,19 @@ servers and game servers.
   read zero before), lighting state logged. The app version now follows the
   round (`0.11 (11)` in `project.yml`, shown in the FPS alert and Log
   panel).
+- `scripts/apply_web_fixes_r11.mjs` - round 11 follow-up: full frame
+  breakdown in the FPS alert (rAF interval, callback, outside, step,
+  readPixels, present), readback caching tuned for large targets, shader
+  integer/boolean constant registers (`i#`/`b#`) translated (light loops
+  read zero before), lighting state logged. The app version now follows the
+  round (`0.11 (11)` from round 11 on, shown in the FPS alert and Log
+  panel).
+- `scripts/apply_web_fixes_r12.mjs` - round 12 follow-up: readback cache is
+  invalidated per render target (a draw version on each target) instead of
+  by every draw, so 24-31 locks of the occlusion map per frame share one
+  GPU sync; LZO/zlib pack decode failures, texture decodes, empty uploads
+  and S3TC GL errors are logged; the app version is `0.12 (12)` and the
+  saved FPS limit is reset once to 60.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
