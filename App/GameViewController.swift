@@ -32,6 +32,12 @@ final class GameViewController: UIViewController {
     /// the WebView requestAnimationFrame rate).
     private var measuredFps: Double = 0
     private var measuredRafHz: Double = 0
+    private var measuredStepMs: Double = 0
+    private var measuredPresentMs: Double = 0
+    private var measuredDraws: Double = 0
+    private var measuredUploads: Int = 0
+    private var measuredReadbacks: Int = 0
+    private var missingTextures: [String] = []
 
     private var exeURL: URL?
     private var exeScopeActive = false
@@ -646,15 +652,22 @@ final class GameViewController: UIViewController {
     }
 
     private func pollPerf() {
-        let js = "(function(){try{return JSON.stringify(window.__tmnfPerf || null);}catch(e){return '';}})()"
+        let js = "(function(){try{return JSON.stringify({perf:window.__tmnfPerf||null,diag:window.__tmnfDiag||null});}catch(e){return '';}})()"
         webView.evaluateJavaScript(js) { [weak self] value, _ in
             guard let self = self, let text = value as? String, !text.isEmpty,
                   let data = text.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-            let fps = (obj["fps"] as? NSNumber)?.doubleValue ?? 0
-            let raf = (obj["rafFps"] as? NSNumber)?.doubleValue ?? 0
-            self.measuredFps = fps
-            self.measuredRafHz = raf
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            let obj = (root["perf"] as? [String: Any]) ?? [:]
+            self.measuredFps = (obj["fps"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredRafHz = (obj["rafFps"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredStepMs = (obj["stepMs"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredPresentMs = (obj["presentMs"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredDraws = (obj["drawsPerFrame"] as? NSNumber)?.doubleValue ?? 0
+            self.measuredUploads = (obj["texUploads"] as? NSNumber)?.intValue ?? 0
+            self.measuredReadbacks = (obj["readbacks"] as? NSNumber)?.intValue ?? 0
+            if let diag = root["diag"] as? [String: Any], let missing = diag["missing"] as? [String] {
+                self.missingTextures = missing
+            }
             self.overlay?.setFpsTitle(self.fpsTitle())
         }
     }
@@ -666,6 +679,21 @@ final class GameViewController: UIViewController {
         var text = String(format: "Measured now: %.1f fps.", measuredFps)
         if measuredRafHz > 0 {
             text += String(format: " Screen update rate in the web view: %.0f Hz.", measuredRafHz)
+        }
+        if measuredStepMs > 0 {
+            text += String(format: " Game step: %.1f ms.", measuredStepMs)
+        }
+        if measuredPresentMs > 0 {
+            text += String(format: " Present: %.1f ms.", measuredPresentMs)
+        }
+        if measuredDraws > 0 {
+            text += String(format: " Draws/frame: %.0f.", measuredDraws)
+        }
+        if measuredUploads > 0 || measuredReadbacks > 0 {
+            text += " Texture uploads: \(measuredUploads), readbacks: \(measuredReadbacks)."
+        }
+        if !missingTextures.isEmpty {
+            text += " Missing textures: " + missingTextures.prefix(3).joined(separator: ", ")
         }
         text += " 60 is the default."
         return text

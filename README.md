@@ -150,6 +150,11 @@ servers and game servers.
   pacing without dropped 60 Hz frames, render-target/depth readback and
   occlusion-query handling for the flare test, and texture format decoding
   (DXT2/DXT4, source rects, render-target initial pixels).
+- `scripts/apply_web_fixes_r8.mjs` - round 8 follow-up: frame time profile
+  (step, present, draws, uploads, readbacks) shown in the app's FPS alert,
+  deferred and rect-limited render-target readback, missing-texture and
+  unsupported-format logging with a white DDS fallback, and fixed-function
+  lighting (SetLight / LightEnable / SetMaterial -> FFP vertex shader).
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
