@@ -319,6 +319,24 @@ servers and game servers.
   and gesture state once a second in the `native ui` mark, the web view
   configuration when logging starts and a `shareSheet closed` mark; the
   app version is `0.28 (28)`.
+- `scripts/apply_web_fixes_r29.mjs` - round 29 follow-up: the wake
+  heartbeat is off by default (round 28 showed it does not stop the drop;
+  rAF settles at ~25 ms) and a native nudge replaces it. Every 1 s the
+  app adds and removes a 1x1 clear overlay view in front of the web view,
+  relayouts the web view, toggles its alpha 0.999 and back and calls
+  `setNeedsDisplay`; on every native display link tick it calls the
+  private `WKWebView._updateVisibleContentRects` (the
+  capacitor-high-refresh-rate high refresh wake) when the selector
+  responds. Live switches "Native nudge: _updateVisibleContentRects
+  (each tick)", "Native nudge: relayout web view", "Native nudge: 1x1
+  overlay (add/remove)", "Native nudge: alpha 0.999 toggle" and "Native
+  nudge: setNeedsDisplay" in the Test switches (`?nudge=0..31`, bits 1
+  overlay, 2 relayout, 4 alpha, 8 `_updateVisibleContentRects`, 16
+  `setNeedsDisplay`; default all on); the `[fps]` line and the rAF
+  cadence drop mark add `nudge=`, the native `displaylink`/`ui` marks log
+  the nudge mode, nudge count and rects call count, and the app logs the
+  nudge mode and whether the selector responds; the app version is
+  `0.29 (29)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).

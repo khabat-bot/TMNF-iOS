@@ -88,14 +88,36 @@ final class GameViewController: UIViewController {
     private var rateLinkLastTicks = 0
     /// Round 28: native wake heartbeat. Bit 1 = evaluateJavaScript("0")
     /// every 0.25 s, bit 2 = a hidden 1x1 view animating in the window;
-    /// default 3 (both). Live-switchable from the page's Test switches
-    /// (window.__tmnfSetWakeMode) or ?wake=0..3.
-    private var wakeMode = 3
+    /// off by default from round 29 (it did not stop the drop; the native
+    /// nudge below replaces it). Live-switchable from the page's Test
+    /// switches (window.__tmnfSetWakeMode) or ?wake=0..3.
+    private var wakeMode = 0
     private var wakeTimer: Timer?
     private var wakeEvalCount = 0
     private var wakeEvalCountLast = 0
     private var wakeView: UIView?
     private var wakeAnimating = false
+    /// Round 29: native nudge, mimicking the Log panel -> Share -> close
+    /// that brought rAF back to 60 after the round 28 wake heartbeat failed
+    /// (rAF settles at ~25 ms, WebKit's 40 Hz fallback refresh timer).
+    /// Every 1 s: bit 1 = add and remove a 1x1 clear overlay view in front
+    /// of the web view, bit 2 = relayout the web view (setNeedsLayout +
+    /// layoutIfNeeded), bit 4 = toggle webView.alpha 0.999 and back,
+    /// bit 16 = setNeedsDisplay on the web view. On every native display
+    /// link tick: bit 8 = call the private WKWebView
+    /// _updateVisibleContentRects (the capacitor-high-refresh-rate high
+    /// refresh wake) when it responds. Default 31 (all on). Live-switchable
+    /// from the page's Test switches (window.__tmnfSetNudgeMode) or
+    /// ?nudge=0..31.
+    private var nudgeMode = 31
+    private var nudgeTimer: Timer?
+    private var nudgeOverlay: UIView?
+    private var nudgeCount = 0
+    private var nudgeCountLast = 0
+    private var nudgeRectsCount = 0
+    private var nudgeRectsCountLast = 0
+    private var nudgeAlphaLow = false
+    private static let nudgeRectsSelector = Selector("_updateVisibleContentRects")
 
     init() {
         let webRoot = Bundle.main.url(forResource: "Web", withExtension: nil)
@@ -345,6 +367,11 @@ final class GameViewController: UIViewController {
         // native display link stays at 120 Hz, and touching the app UI brings
         // rAF back; keep the web view "active" from native.
         setWakeMode(wakeMode)
+        // Round 29: the wake heartbeat did not stop the drop; nudge the web
+        // view like the Log panel -> Share -> close did (overlay, relayout,
+        // alpha, setNeedsDisplay every 1 s; _updateVisibleContentRects on
+        // every display link tick).
+        setNudgeMode(nudgeMode)
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
@@ -366,6 +393,10 @@ final class GameViewController: UIViewController {
         wakeView?.layer.removeAllAnimations()
         wakeView?.removeFromSuperview()
         wakeView = nil
+        nudgeTimer?.invalidate()
+        nudgeTimer = nil
+        nudgeOverlay?.removeFromSuperview()
+        nudgeOverlay = nil
         if let audioObserver = audioObserver { NotificationCenter.default.removeObserver(audioObserver) }
         relay.stop()
         NotificationCenter.default.removeObserver(self)
@@ -552,6 +583,14 @@ final class GameViewController: UIViewController {
     /// logging is on (shows whether the system display link is 60 or 30 Hz).
     private func rateLinkFired() {
         rateLinkTicks += 1
+        // Round 29: bit 8 calls the private WKWebView
+        // _updateVisibleContentRects on every display link tick (the
+        // capacitor-high-refresh-rate high refresh wake; guarded so it is
+        // a no-op if the selector is missing on a future iOS).
+        if nudgeMode & 8 != 0, let wv = webView, wv.responds(to: Self.nudgeRectsSelector) {
+            nudgeRectsCount += 1
+            _ = wv.perform(Self.nudgeRectsSelector)
+        }
         let now = CACurrentMediaTime()
         if rateLinkLastLog == 0 {
             rateLinkLastLog = now
@@ -565,8 +604,12 @@ final class GameViewController: UIViewController {
             rateLinkLastTicks = rateLinkTicks
             let evals = wakeEvalCount - wakeEvalCountLast
             wakeEvalCountLast = wakeEvalCount
+            let nudges = nudgeCount - nudgeCountLast
+            nudgeCountLast = nudgeCount
+            let rects = nudgeRectsCount - nudgeRectsCountLast
+            nudgeRectsCountLast = nudgeRectsCount
             if logEnabled {
-                evaluateTouch(String(format: "window.__tmnfLogEvent && window.__tmnfLogEvent('mark', 'native displaylink %.1f Hz wake=%d evals=%d');", hz, wakeMode, evals))
+                evaluateTouch(String(format: "window.__tmnfLogEvent && window.__tmnfLogEvent('mark', 'native displaylink %.1f Hz wake=%d evals=%d nudge=%d nudges=%d rects=%d');", hz, wakeMode, evals, nudgeMode, nudges, rects))
                 // Round 28: the app's idle timer, key window, scroll view and
                 // gesture state once a second, next to the wake mode and the
                 // JS heartbeat count of the last second.
@@ -576,7 +619,7 @@ final class GameViewController: UIViewController {
                 let scrollEn = (sv?.isScrollEnabled ?? false) ? 1 : 0
                 let decel = (sv?.isDecelerating ?? false) ? 1 : 0
                 let pan = Int(sv?.panGestureRecognizer.state.rawValue ?? 0)
-                evaluateTouch("window.__tmnfLogEvent && window.__tmnfLogEvent('mark', 'native ui idleTimer=\(idle) key=\(key) scrollEn=\(scrollEn) decel=\(decel) pan=\(pan) wake=\(wakeMode) evals=\(evals)');")
+                evaluateTouch("window.__tmnfLogEvent && window.__tmnfLogEvent('mark', 'native ui idleTimer=\(idle) key=\(key) scrollEn=\(scrollEn) decel=\(decel) pan=\(pan) wake=\(wakeMode) evals=\(evals) nudge=\(nudgeMode)');")
             }
         }
     }
@@ -632,15 +675,82 @@ final class GameViewController: UIViewController {
         }, completion: nil)
     }
 
+    /// Round 29: applies the native nudge mode (page Test switches or
+    /// ?nudge=0..31). Every 1 s: bit 1 = add and remove a 1x1 clear view
+    /// over the web view, bit 2 = relayout the web view, bit 4 = toggle its
+    /// alpha 0.999 and back, bit 16 = setNeedsDisplay. Every display link
+    /// tick: bit 8 = call the private WKWebView _updateVisibleContentRects
+    /// (the capacitor-high-refresh-rate high refresh wake) if it responds.
+    /// Mimics the Log panel -> Share -> close that brought rAF back to 60
+    /// after the round 28 JS heartbeat failed.
+    private func setNudgeMode(_ mode: Int) {
+        nudgeMode = (mode | 0) & 31
+        if (nudgeMode & (1 | 2 | 4 | 16)) != 0 {
+            if nudgeTimer == nil {
+                let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+                    self?.nudgeTick()
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                nudgeTimer = timer
+            }
+        } else {
+            nudgeTimer?.invalidate()
+            nudgeTimer = nil
+        }
+        if nudgeMode & 1 == 0 {
+            nudgeOverlay?.removeFromSuperview()
+            nudgeOverlay = nil
+        }
+        if nudgeMode & 4 == 0 {
+            nudgeAlphaLow = false
+            webView?.alpha = 1
+        }
+        let rects = (webView?.responds(to: Self.nudgeRectsSelector) ?? false) ? 1 : 0
+        logMark("nudgeMode=\(nudgeMode) rects=\(rects)")
+    }
+
+    /// One native nudge tick (every 1 s): overlay add/remove, relayout,
+    /// alpha toggle and setNeedsDisplay, as selected by nudgeMode.
+    private func nudgeTick() {
+        guard let wv = webView else { return }
+        nudgeCount += 1
+        if nudgeMode & 1 != 0 {
+            nudgeOverlay?.removeFromSuperview()
+            let v = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            v.isUserInteractionEnabled = false
+            v.backgroundColor = .clear
+            v.alpha = 0.01
+            view.insertSubview(v, aboveSubview: wv)
+            nudgeOverlay = v
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak v] in
+                guard let self = self, let v = v, self.nudgeOverlay === v else { return }
+                v.removeFromSuperview()
+                self.nudgeOverlay = nil
+            }
+        }
+        if nudgeMode & 2 != 0 {
+            wv.setNeedsLayout()
+            wv.layoutIfNeeded()
+        }
+        if nudgeMode & 4 != 0 {
+            nudgeAlphaLow.toggle()
+            wv.alpha = nudgeAlphaLow ? 0.999 : 1
+        }
+        if nudgeMode & 16 != 0 {
+            wv.setNeedsDisplay()
+        }
+    }
+
     /// Logs the web view configuration once when logging starts (inline
     /// media, playback media types, incremental rendering, scroll view
-    /// scrolling / paging / bounces / delayed touches, idle timer, wake mode).
+    /// scrolling / paging / bounces / delayed touches, idle timer, wake mode,
+    /// nudge mode).
     private func logWebViewConfig() {
         guard let wv = webView else { return }
         let cfg = wv.configuration
         let sv = wv.scrollView
         let idle = UIApplication.shared.isIdleTimerDisabled ? 1 : 0
-        logMark("webView inline=\(cfg.allowsInlineMediaPlayback ? 1 : 0) mediaTypes=\(cfg.mediaTypesRequiringUserActionForPlayback.rawValue) incremental=\(cfg.suppressesIncrementalRendering ? 1 : 0) scrollEn=\(sv.isScrollEnabled ? 1 : 0) paging=\(sv.isPagingEnabled ? 1 : 0) bounces=\(sv.bounces ? 1 : 0) delays=\(sv.delaysContentTouches ? 1 : 0) idleTimer=\(idle) wake=\(wakeMode)")
+        logMark("webView inline=\(cfg.allowsInlineMediaPlayback ? 1 : 0) mediaTypes=\(cfg.mediaTypesRequiringUserActionForPlayback.rawValue) incremental=\(cfg.suppressesIncrementalRendering ? 1 : 0) scrollEn=\(sv.isScrollEnabled ? 1 : 0) paging=\(sv.isPagingEnabled ? 1 : 0) bounces=\(sv.bounces ? 1 : 0) delays=\(sv.delaysContentTouches ? 1 : 0) idleTimer=\(idle) wake=\(wakeMode) nudge=\(nudgeMode)")
     }
 
     /// Closes the page's own settings drawer (graphics, sound, stats, pause).
@@ -949,7 +1059,7 @@ final class GameViewController: UIViewController {
     }
 
     private func pollPerf() {
-        let js = "(function(){try{return JSON.stringify({perf:window.__tmnfPerf||null,diag:window.__tmnfDiag||null,wake:window.__tmnfWakeMode||0,started:!!(function(){var o=document.getElementById('overlay');return o&&o.classList.contains('hidden');})()});}catch(e){return '';}})()"
+        let js = "(function(){try{return JSON.stringify({perf:window.__tmnfPerf||null,diag:window.__tmnfDiag||null,wake:window.__tmnfWakeMode||0,nudge:(window.__tmnfNudgeMode===undefined?-1:window.__tmnfNudgeMode),started:!!(function(){var o=document.getElementById('overlay');return o&&o.classList.contains('hidden');})()});}catch(e){return '';}})()"
         let t0 = CFAbsoluteTimeGetCurrent()
         webView.evaluateJavaScript(js) { [weak self] value, _ in
             guard let self = self else { return }
@@ -1002,6 +1112,8 @@ final class GameViewController: UIViewController {
             }
             let wake = (root["wake"] as? NSNumber)?.intValue ?? self.wakeMode
             if wake != self.wakeMode { self.setWakeMode(wake) }
+            let nudge = (root["nudge"] as? NSNumber)?.intValue ?? -1
+            if nudge >= 0 && nudge != self.nudgeMode { self.setNudgeMode(nudge) }
             let started = (root["started"] as? Bool) ?? ((root["started"] as? NSNumber)?.boolValue ?? self.gameStarted)
             self.updateGameStarted(started)
             self.overlay?.setFpsTitle(self.fpsTitle())
