@@ -257,6 +257,12 @@ servers and game servers.
   errors, unhandled rejections and WebGL context lost/restored into the
   session log; fixes the console burst cap to a fixed 10 ms window; wraps
   the `[fps]` timeline in try/catch; the app version is `0.21 (21)`.
+- `scripts/apply_web_fixes_r22.mjs` - round 22 follow-up: test mode after
+  180 frames forces occlusion queries and render-target readbacks off
+  (GetData answers visible, readback returns zeros) and logs it; VB/IB
+  alloc and query-new logs name the last VFS path and the last game
+  console line; the `[fps]` timeline adds d3d9 / glDraw / tex / shader ms;
+  the app version is `0.22 (22)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
