@@ -19,6 +19,7 @@ mkdir -p "$TMP/out"
 cp -R "$TMP/src/dist/." "$TMP/out/"
 rm -f "$TMP/out/.nojekyll" "$TMP/out/CNAME"
 (cd "$TMP/out" && git apply --whitespace=nowarn "$ROOT/patches/web-ios-hooks.patch")
+node "$ROOT/scripts/apply_web_fixes.mjs" "$TMP/out"
 
 rm -rf Web
 mkdir Web

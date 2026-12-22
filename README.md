@@ -142,8 +142,14 @@ servers and game servers.
     `window.__tmnfPointer` (`setPos`, `move`, `down`, `up`, `click`,
     `release`) for the native trackpad pointer.
 - `scripts/sync_web.sh` - builds `Web/` from upstream `rstreefland/tmnf-wasm`
-  (`npm run build:pages`) and applies the patch. `Web/` is generated output and
+  (`npm run build:pages`), applies the patch and runs
+  `scripts/apply_web_fixes.mjs`. `Web/` is generated output and
   is not committed. The script runs before local Xcode builds and in CI.
+- `scripts/apply_web_fixes.mjs` - round 7 fixes applied to the staged site
+  after the patch, each checked against the exact upstream text: frame-limiter
+  pacing without dropped 60 Hz frames, render-target/depth readback and
+  occlusion-query handling for the flare test, and texture format decoding
+  (DXT2/DXT4, source rects, render-target initial pixels).
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
