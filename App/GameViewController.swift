@@ -292,7 +292,7 @@ final class GameViewController: UIViewController {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
-        center.addObserver(self, selector: #selector(didReceiveMemoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        center.addObserver(self, selector: #selector(lowMemoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         audioObserver = center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             self?.handleAudioInterruption(note)
         }
@@ -928,7 +928,7 @@ final class GameViewController: UIViewController {
         }
     }
 
-    @objc private func didReceiveMemoryWarning() {
+    @objc private func lowMemoryWarning() {
         logEvent("low memory warning")
     }
 
