@@ -38,6 +38,7 @@ node "$ROOT/scripts/apply_web_fixes_r22.mjs" "$TMP/out"
 node "$ROOT/scripts/apply_web_fixes_r23.mjs" "$TMP/out"
 node "$ROOT/scripts/apply_web_fixes_r24.mjs" "$TMP/out"
 node "$ROOT/scripts/apply_web_fixes_r25.mjs" "$TMP/out"
+node "$ROOT/scripts/apply_web_fixes_r26.mjs" "$TMP/out"
 
 rm -rf Web
 mkdir Web

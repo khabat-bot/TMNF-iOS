@@ -291,6 +291,15 @@ servers and game servers.
   D3D9 states); the `[fps]` line adds rAF delta, visibilityState and the
   game clock, and a `[mark] phase` line every second shows the game timer;
   the app version is `0.25 (25)`.
+- `scripts/apply_web_fixes_r26.mjs` - round 26 follow-up: fix the
+  `INVALID_ENUM` (0x500) — `gl.DRAW_BUFFERS` is not a WebGL2 getParameter
+  enum, so the snapshot now reads `MAX_DRAW_BUFFERS` and `DRAW_BUFFER0 + i`
+  and skips undefined enums; a once-a-second `gl.finish()` probe and a GPU
+  timer query (`EXT_disjoint_timer_query_webgl2`) are added, and the rAF
+  timestamp vs `performance.now()` delta plus perf/wall clock drift go in
+  the `[fps]` line; the drop dump logs the canvas CSS size,
+  transformed/filtered/will-change ancestors and DOM elements above it
+  (PREV/NOW/DIFF); the app version is `0.26 (26)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
