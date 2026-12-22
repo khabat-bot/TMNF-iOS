@@ -281,6 +281,16 @@ servers and game servers.
   (anti-aliasing) switch is back to the user's setting for every
   resolution with its default unchanged, and the flare occlusion test is
   on by default; the app version is `0.24 (24)`.
+- `scripts/apply_web_fixes_r25.mjs` - round 25 follow-up: Share keeps the
+  start of the session (the first ~24 KB is never trimmed) and appends the
+  recent one-shot `[mark]` lines regardless of the 160 KB cap; when fps
+  falls below 45 after being above 55 (`DROP detected`), the page logs the
+  full GL / fixed-function state now, the state sampled 1 s earlier and
+  their DIFF (viewport, scissor, depth range, polygon offset,
+  blend/depth/cull/stencil, FBO, draw buffers, colour mask, program/VAO,
+  D3D9 states); the `[fps]` line adds rAF delta, visibilityState and the
+  game clock, and a `[mark] phase` line every second shows the game timer;
+  the app version is `0.25 (25)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
