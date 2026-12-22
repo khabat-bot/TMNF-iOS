@@ -251,6 +251,12 @@ servers and game servers.
   CreateVertexBuffer/CreateIndexBuffer (the small 96/1344/1536-byte
   buffers recreated every frame); the first use of a new program and the
   first upload of a texture are logged; the app version is `0.20 (20)`.
+- `scripts/apply_web_fixes_r21.mjs` - round 21 follow-up: reverts the
+  WebGL buffer pooling to direct `gl.createBuffer`/`gl.deleteBuffer`
+  (keeps the LRU VAO cache, cap 4096 and all diagnostics); logs page JS
+  errors, unhandled rejections and WebGL context lost/restored into the
+  session log; fixes the console burst cap to a fixed 10 ms window; wraps
+  the `[fps]` timeline in try/catch; the app version is `0.21 (21)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
