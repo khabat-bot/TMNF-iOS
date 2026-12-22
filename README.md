@@ -263,6 +263,12 @@ servers and game servers.
   alloc and query-new logs name the last VFS path and the last game
   console line; the `[fps]` timeline adds d3d9 / glDraw / tex / shader ms;
   the app version is `0.22 (22)`.
+- `scripts/apply_web_fixes_r23.mjs` - round 23 follow-up: 'auto' AA uses
+  no MSAA for canvases from 1080p up (4x MSAA at 1080p was the iPhone
+  fill-rate limit; the AA setting can still force 2x / 4x), and the flare
+  occlusion test is restored (the round 22 query/readback-off test mode
+  now only turns on with `?noocc=1` / `__tmnfTestNoOcc`); the app version
+  is `0.23 (23)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
