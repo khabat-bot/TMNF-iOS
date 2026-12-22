@@ -117,6 +117,24 @@ final class GameViewController: UIViewController {
     private var nudgeRectsCountLast = 0
     private var nudgeAlphaLow = false
     private static let nudgeRectsSelector = Selector("_updateVisibleContentRects")
+    /// Round 31: cover / visibility test. The Log panel (a full size native
+    /// view over the web view) -> Share -> close restored rAF to 60 while the
+    /// round 29/30 nudges did not, so cover the web view or hide it briefly.
+    /// Bits: 1 = a full size black view over the web view for 100 ms,
+    /// 2 = a full size view with a snapshot of the last frame for 100 ms
+    /// (black if the snapshot fails; takes priority over 1), 4 = webView
+    /// isHidden = true for 50 ms, 8 = webView.alpha = 0 for 50 ms,
+    /// 16 = run every 15 s, 32 = run when fps drops below 50 (once per
+    /// drop, after fps was 58 or more). Default 49 (black cover, every
+    /// 15 s, on drop). Live-switchable or ?cover=0..63.
+    private var coverMode = 49
+    private var coverTimer: Timer?
+    private var coverView: UIView?
+    private var coverActive = false
+    private var coverCount = 0
+    private var coverLastAt = 0.0
+    private var coverDropLatch = false
+    private var coverSeenGood = false
 
     init() {
         let webRoot = Bundle.main.url(forResource: "Web", withExtension: nil)
@@ -371,6 +389,10 @@ final class GameViewController: UIViewController {
         // alpha, setNeedsDisplay every 1 s; _updateVisibleContentRects on
         // every display link tick).
         setNudgeMode(nudgeMode)
+        // Round 31: the nudges did not stop the drop; cover the web view
+        // (full size black or snapshot view, or hide it) briefly every 15 s
+        // and when fps drops, like the Log panel -> Share -> close did.
+        setCoverMode(coverMode)
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
@@ -396,6 +418,10 @@ final class GameViewController: UIViewController {
         nudgeTimer = nil
         nudgeOverlay?.removeFromSuperview()
         nudgeOverlay = nil
+        coverTimer?.invalidate()
+        coverTimer = nil
+        coverView?.removeFromSuperview()
+        coverView = nil
         if let audioObserver = audioObserver { NotificationCenter.default.removeObserver(audioObserver) }
         relay.stop()
         NotificationCenter.default.removeObserver(self)
@@ -620,7 +646,7 @@ final class GameViewController: UIViewController {
                 let scrollEn = (sv?.isScrollEnabled ?? false) ? 1 : 0
                 let decel = (sv?.isDecelerating ?? false) ? 1 : 0
                 let pan = Int(sv?.panGestureRecognizer.state.rawValue ?? 0)
-                evaluateTouch("window.__tmnfLogEvent && window.__tmnfLogEvent('mark', 'native ui idleTimer=\(idle) key=\(key) scrollEn=\(scrollEn) decel=\(decel) pan=\(pan) wake=\(wakeMode) evals=\(evals) nudge=\(nudgeMode)');")
+                evaluateTouch("window.__tmnfLogEvent && window.__tmnfLogEvent('mark', 'native ui idleTimer=\(idle) key=\(key) scrollEn=\(scrollEn) decel=\(decel) pan=\(pan) wake=\(wakeMode) evals=\(evals) nudge=\(nudgeMode) cover=\(coverMode)');")
             }
         }
     }
@@ -745,16 +771,122 @@ final class GameViewController: UIViewController {
         logMark("nudge k=\(nudgeCount) mode=\(nudgeMode) rects=\(nudgeRectsCount)")
     }
 
+    /// Round 31: applies the cover mode (page Test switches or
+    /// ?cover=0..63): bit 16 runs the cover every 15 s, bit 32 runs it when
+    /// fps drops below 50 (once per drop).
+    private func setCoverMode(_ mode: Int) {
+        coverMode = (mode | 0) & 63
+        if coverMode & 16 != 0 {
+            if coverTimer == nil {
+                let timer = Timer(timeInterval: 15.0, repeats: true) { [weak self] _ in
+                    guard let self = self, self.gameStarted else { return }
+                    self.runCover("every")
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                coverTimer = timer
+            }
+        } else {
+            coverTimer?.invalidate()
+            coverTimer = nil
+        }
+        logMark("coverMode=\(coverMode)")
+    }
+
+    /// Round 31: once per drop (after fps was 58 or more), runs the cover.
+    private func pollCover() {
+        guard coverMode & 32 != 0 else { return }
+        if measuredFps >= 58 {
+            coverSeenGood = true
+            coverDropLatch = false
+            return
+        }
+        if coverSeenGood && !coverDropLatch && measuredFps > 0 && measuredFps < 50 {
+            coverDropLatch = true
+            runCover("drop")
+        }
+    }
+
+    /// Round 31: covers or hides the web view briefly, like the Log panel
+    /// -> Share -> close did. Logs a `native cover k=… fps=… mode=… why=…`
+    /// mark every time it runs.
+    private func runCover(_ why: String) {
+        guard let wv = webView, !coverActive else { return }
+        let now = CACurrentMediaTime()
+        if coverLastAt > 0 && now - coverLastAt < 3.0 { return }
+        coverLastAt = now
+        coverActive = true
+        coverCount += 1
+        let mode = coverMode
+        let fps = Int(measuredFps.rounded())
+        logMark("cover k=\(coverCount) fps=\(fps) mode=\(mode) why=\(why)")
+        let hide = mode & 4 != 0
+        let alpha = mode & 8 != 0
+        let wantSnapshot = mode & 2 != 0
+        let wantCover = wantSnapshot || mode & 1 != 0
+        if wantSnapshot {
+            wv.takeSnapshot(with: nil) { [weak self, weak wv] image, _ in
+                guard let self = self, let wv = wv else { return }
+                self.showCover(image, over: wv, hide: hide, alpha: alpha)
+            }
+        } else if wantCover {
+            showCover(nil, over: wv, hide: hide, alpha: alpha)
+        } else if hide || alpha {
+            if hide { wv.isHidden = true }
+            if alpha { wv.alpha = 0 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak wv] in
+                wv?.isHidden = false
+                wv?.alpha = 1
+                self?.coverActive = false
+            }
+        } else {
+            coverActive = false
+        }
+    }
+
+    /// Round 31: shows the full size cover view (the snapshot, or black)
+    /// for 100 ms over everything; hides the web view / drops its alpha for
+    /// the first 50 ms if asked.
+    private func showCover(_ image: UIImage?, over wv: WKWebView, hide: Bool, alpha: Bool) {
+        let cover: UIView
+        if let image = image {
+            let iv = UIImageView(image: image)
+            iv.contentMode = .scaleToFill
+            iv.backgroundColor = .black
+            cover = iv
+        } else {
+            cover = UIView()
+            cover.backgroundColor = .black
+        }
+        cover.frame = view.bounds
+        cover.isUserInteractionEnabled = false
+        coverView?.removeFromSuperview()
+        view.addSubview(cover)
+        coverView = cover
+        if hide { wv.isHidden = true }
+        if alpha { wv.alpha = 0 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak wv] in
+            wv?.isHidden = false
+            wv?.alpha = 1
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak cover] in
+            cover?.removeFromSuperview()
+            if let self = self, let cover = cover, self.coverView === cover {
+                self.coverView = nil
+                self.coverActive = false
+            }
+        }
+    }
+
     /// Logs the web view configuration once when logging starts (inline
     /// media, playback media types, incremental rendering, scroll view
     /// scrolling / paging / bounces / delayed touches, idle timer, wake mode,
-    /// nudge mode).
+    /// nudge mode, cover mode).
     private func logWebViewConfig() {
         guard let wv = webView else { return }
         let cfg = wv.configuration
         let sv = wv.scrollView
         let idle = UIApplication.shared.isIdleTimerDisabled ? 1 : 0
-        logMark("webView inline=\(cfg.allowsInlineMediaPlayback ? 1 : 0) mediaTypes=\(cfg.mediaTypesRequiringUserActionForPlayback.rawValue) incremental=\(cfg.suppressesIncrementalRendering ? 1 : 0) scrollEn=\(sv.isScrollEnabled ? 1 : 0) paging=\(sv.isPagingEnabled ? 1 : 0) bounces=\(sv.bounces ? 1 : 0) delays=\(sv.delaysContentTouches ? 1 : 0) idleTimer=\(idle) wake=\(wakeMode) nudge=\(nudgeMode)")
+        logMark("webView inline=\(cfg.allowsInlineMediaPlayback ? 1 : 0) mediaTypes=\(cfg.mediaTypesRequiringUserActionForPlayback.rawValue) incremental=\(cfg.suppressesIncrementalRendering ? 1 : 0) scrollEn=\(sv.isScrollEnabled ? 1 : 0) paging=\(sv.isPagingEnabled ? 1 : 0) bounces=\(sv.bounces ? 1 : 0) delays=\(sv.delaysContentTouches ? 1 : 0) idleTimer=\(idle) wake=\(wakeMode) nudge=\(nudgeMode) cover=\(coverMode)")
     }
 
     /// Closes the page's own settings drawer (graphics, sound, stats, pause).
@@ -1063,7 +1195,7 @@ final class GameViewController: UIViewController {
     }
 
     private func pollPerf() {
-        let js = "(function(){try{return JSON.stringify({perf:window.__tmnfPerf||null,diag:window.__tmnfDiag||null,wake:window.__tmnfWakeMode||0,nudge:(window.__tmnfNudgeMode===undefined?-1:window.__tmnfNudgeMode),started:!!(function(){var o=document.getElementById('overlay');return o&&o.classList.contains('hidden');})()});}catch(e){return '';}})()"
+        let js = "(function(){try{return JSON.stringify({perf:window.__tmnfPerf||null,diag:window.__tmnfDiag||null,wake:window.__tmnfWakeMode||0,nudge:(window.__tmnfNudgeMode===undefined?-1:window.__tmnfNudgeMode),cover:(window.__tmnfCoverMode===undefined?-1:window.__tmnfCoverMode),started:!!(function(){var o=document.getElementById('overlay');return o&&o.classList.contains('hidden');})()});}catch(e){return '';}})()"
         let t0 = CFAbsoluteTimeGetCurrent()
         webView.evaluateJavaScript(js) { [weak self] value, _ in
             guard let self = self else { return }
@@ -1118,6 +1250,9 @@ final class GameViewController: UIViewController {
             if wake != self.wakeMode { self.setWakeMode(wake) }
             let nudge = (root["nudge"] as? NSNumber)?.intValue ?? -1
             if nudge >= 0 && nudge != self.nudgeMode { self.setNudgeMode(nudge) }
+            let cover = (root["cover"] as? NSNumber)?.intValue ?? -1
+            if cover >= 0 && cover != self.coverMode { self.setCoverMode(cover) }
+            self.pollCover()
             let started = (root["started"] as? Bool) ?? ((root["started"] as? NSNumber)?.boolValue ?? self.gameStarted)
             self.updateGameStarted(started)
             self.overlay?.setFpsTitle(self.fpsTitle())

@@ -344,6 +344,20 @@ servers and game servers.
   time the nudge fires so the log proves it keeps running; the "Timer
   tick (no rAF)" switch is unchanged and off on every page load, so the
   next test runs in rAF mode; the app version is `0.30 (30)`.
+- `scripts/apply_web_fixes_r31.mjs` - round 31 follow-up: the round 30 log
+  showed the 1 s nudge ran every second and the drop still happened, so
+  the app now covers the web view like the Log panel does: every 15 s and
+  when fps drops below 50 (once per drop, after fps was 58 or more) it
+  puts a full size cover view over everything (black, or a snapshot of the
+  last frame) for 100 ms, and/or hides the web view or sets its alpha to
+  0 for 50 ms, and logs `[mark] native cover k=… fps=… mode=… why=…`
+  (mode bits 1 black, 2 snapshot, 4 hide, 8 alpha 0, 16 every 15 s,
+  32 on drop; default 49); live switches "Cover: black view (100 ms)",
+  "Cover: snapshot view (100 ms)", "Cover: hide webView (50 ms)",
+  "Cover: alpha 0 (50 ms)", "Cover: every 15 s" and "Cover: on fps drop"
+  in the Test switches (`?cover=0..63`); the `[fps]` line and the rAF
+  cadence drop mark add `cover=`, the `native ui` mark and the web view
+  config mark add the cover mode; the app version is `0.31 (31)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
