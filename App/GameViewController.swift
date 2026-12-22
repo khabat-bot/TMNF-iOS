@@ -2,6 +2,7 @@ import UIKit
 import WebKit
 import UniformTypeIdentifiers
 import AVFoundation
+import QuartzCore
 
 final class GameViewController: UIViewController {
 
@@ -78,6 +79,13 @@ final class GameViewController: UIViewController {
     private var exeScopeActive = false
     private var didReportLoadError = false
     private var audioObserver: NSObjectProtocol?
+    /// No-op display link that asks the system for 60-120 Hz and measures the
+    /// native display link rate (the WebView rAF was seen halving to 30 Hz).
+    private var rateLink: CADisplayLink?
+    private var rateLinkProxy: DisplayLinkProxy?
+    private var rateLinkTicks = 0
+    private var rateLinkLastLog = 0.0
+    private var rateLinkLastTicks = 0
 
     init() {
         let webRoot = Bundle.main.url(forResource: "Web", withExtension: nil)
@@ -304,6 +312,18 @@ final class GameViewController: UIViewController {
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
 
+        // Keep the system display link at 60 Hz or higher: a no-op display
+        // link asks for 60-120 Hz, and its callback logs the native display
+        // link rate in the session log (the WebView rAF dropped from 60 to
+        // 30 Hz ~20 s in).
+        let proxy = DisplayLinkProxy()
+        proxy.onTick = { [weak self] in self?.rateLinkFired() }
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        rateLink = link
+        rateLinkProxy = proxy
+
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -315,6 +335,9 @@ final class GameViewController: UIViewController {
 
     deinit {
         pollTimer?.invalidate()
+        rateLink?.invalidate()
+        rateLink = nil
+        rateLinkProxy = nil
         if let audioObserver = audioObserver { NotificationCenter.default.removeObserver(audioObserver) }
         relay.stop()
         NotificationCenter.default.removeObserver(self)
@@ -489,6 +512,27 @@ final class GameViewController: UIViewController {
         guard logEnabled else { return }
         let clean = name.replacingOccurrences(of: "'", with: "")
         evaluateTouch("window.__tmnfLogEvent && window.__tmnfLogEvent('mark', 'native \(clean)');")
+    }
+
+    /// Native display link callback: logs its rate once a second while
+    /// logging is on (shows whether the system display link is 60 or 30 Hz).
+    private func rateLinkFired() {
+        rateLinkTicks += 1
+        let now = CACurrentMediaTime()
+        if rateLinkLastLog == 0 {
+            rateLinkLastLog = now
+            rateLinkLastTicks = rateLinkTicks
+            return
+        }
+        let dt = now - rateLinkLastLog
+        if dt >= 1.0 {
+            let hz = Double(rateLinkTicks - rateLinkLastTicks) / dt
+            rateLinkLastLog = now
+            rateLinkLastTicks = rateLinkTicks
+            if logEnabled {
+                evaluateTouch(String(format: "window.__tmnfLogEvent && window.__tmnfLogEvent('mark', 'native displaylink %.1f Hz');", hz))
+            }
+        }
     }
 
     /// Closes the page's own settings drawer (graphics, sound, stats, pause).
@@ -706,6 +750,7 @@ final class GameViewController: UIViewController {
         guard started != self.gameStarted else { return }
         self.gameStarted = started
         if started { self.manualShow = false }
+        self.logMark("gameStarted=\(started)")
         self.updateControlsVisibility()
         // Show TMNF as "playing" on Steam while the game runs (if signed in).
         self.steam.setGameRunning(started)
@@ -759,6 +804,7 @@ final class GameViewController: UIViewController {
 
     private func updateControlsVisibility() {
         let show = keysVisible && (gameStarted || manualShow)
+        logMark("controls show=\(show)")
         overlay.setControlsVisible(show)
         overlay.setKeysTitle(show ? "Hide keys" : "Show keys")
         if !show {
@@ -1132,4 +1178,10 @@ extension GameViewController: UIDocumentPickerDelegate {
         endExeAccess()
         exeURL = nil
     }
+}
+
+/// Target for the no-op rate display link (keeps a weak owner via closure).
+final class DisplayLinkProxy: NSObject {
+    var onTick: (() -> Void)?
+    @objc func tick() { onTick?() }
 }

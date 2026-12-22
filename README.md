@@ -300,6 +300,15 @@ servers and game servers.
   the `[fps]` line; the drop dump logs the canvas CSS size,
   transformed/filtered/will-change ancestors and DOM elements above it
   (PREV/NOW/DIFF); the app version is `0.26 (26)`.
+- `scripts/apply_web_fixes_r27.mjs` - round 27 follow-up: a timer-driven
+  test mode (live switch "Timer tick (no rAF)" / `?timertick=1`) drives
+  the tick with `setTimeout(8)` instead of `requestAnimationFrame`; the
+  `[fps]` line adds `mode=`, `ticks=` per second, `rafId=` and `hidden=`;
+  a one-shot `[mark]` names the rAF cadence drop. The app adds a no-op
+  `CADisplayLink` with a 60–120 Hz preferred range (keeps the system
+  display link at ≥ 60 Hz and logs `native displaylink N Hz` once a
+  second) and native marks for game start / controls visibility; the app
+  version is `0.27 (27)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
