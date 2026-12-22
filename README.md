@@ -337,6 +337,13 @@ servers and game servers.
   the nudge mode, nudge count and rects call count, and the app logs the
   nudge mode and whether the selector responds; the app version is
   `0.29 (29)`.
+- Round 30 (native only, no web patch) - round 30 follow-up: the `native
+  displaylink` mark's `nudges=` is now the running total of 1 s nudges
+  (it grows by 1 every second) instead of the per-second delta, and a
+  `native nudge k=… mode=… rects=…` mark (running totals) is written each
+  time the nudge fires so the log proves it keeps running; the "Timer
+  tick (no rAF)" switch is unchanged and off on every page load, so the
+  next test runs in rAF mode; the app version is `0.30 (30)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).

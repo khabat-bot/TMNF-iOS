@@ -113,7 +113,6 @@ final class GameViewController: UIViewController {
     private var nudgeTimer: Timer?
     private var nudgeOverlay: UIView?
     private var nudgeCount = 0
-    private var nudgeCountLast = 0
     private var nudgeRectsCount = 0
     private var nudgeRectsCountLast = 0
     private var nudgeAlphaLow = false
@@ -604,8 +603,10 @@ final class GameViewController: UIViewController {
             rateLinkLastTicks = rateLinkTicks
             let evals = wakeEvalCount - wakeEvalCountLast
             wakeEvalCountLast = wakeEvalCount
-            let nudges = nudgeCount - nudgeCountLast
-            nudgeCountLast = nudgeCount
+            // Round 30: nudges is the running total of 1 s nudges (in round
+            // 29 the per-second delta showed 1 every second, which read as
+            // "the nudge ran once"); rects stays the calls in the last second.
+            let nudges = nudgeCount
             let rects = nudgeRectsCount - nudgeRectsCountLast
             nudgeRectsCountLast = nudgeRectsCount
             if logEnabled {
@@ -739,6 +740,9 @@ final class GameViewController: UIViewController {
         if nudgeMode & 16 != 0 {
             wv.setNeedsDisplay()
         }
+        // Round 30: one [mark] per nudge fire with the running totals so the
+        // log proves the 1 s nudge keeps running (k grows 1, 2, 3, ...).
+        logMark("nudge k=\(nudgeCount) mode=\(nudgeMode) rects=\(nudgeRectsCount)")
     }
 
     /// Logs the web view configuration once when logging starts (inline
