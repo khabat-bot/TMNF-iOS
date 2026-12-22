@@ -244,6 +244,13 @@ servers and game servers.
   logged with the live counts; VAO evictions are counted and a readback
   cache clear is logged; bursts of the game's own console output keep the
   first 20 lines and summarise the rest; the app version is `0.19 (19)`.
+- `scripts/apply_web_fixes_r20.mjs` - round 20 follow-up: the VAO cache
+  evicts least-recently-used entries (hot static VAOs stay), cap raised to
+  4096 for the test, first cap hit and every 2000 evictions logged; freed
+  WebGL buffers go to a 64-entry pool and are reused by the next
+  CreateVertexBuffer/CreateIndexBuffer (the small 96/1344/1536-byte
+  buffers recreated every frame); the first use of a new program and the
+  first upload of a texture are logged; the app version is `0.20 (20)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
