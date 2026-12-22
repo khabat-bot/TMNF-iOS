@@ -230,6 +230,13 @@ servers and game servers.
   a deleted VAO is INVALID_OPERATION) and the VAO cache cap is 1024;
   VS-only draws include the FFP pixel stage config in the `[draw]`
   summary; the app version is `0.17 (17)`.
+- `scripts/apply_web_fixes_r18.mjs` - round 18 follow-up: logging is
+  cheap (no per-call WebGL wrapper; draw configs sampled one frame in 15,
+  `gl.getError()` sampled once every 60 frames at Present; the joined log
+  text is cached until the log changes), and `generateMipmap` is skipped
+  for render-target textures and single-level textures (fixes
+  `INVALID_OPERATION` on the 4x4 readback textures); the app version is
+  `0.18 (18)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
