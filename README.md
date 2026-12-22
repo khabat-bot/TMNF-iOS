@@ -185,6 +185,13 @@ servers and game servers.
   GPU sync; LZO/zlib pack decode failures, texture decodes, empty uploads
   and S3TC GL errors are logged; the app version is `0.12 (12)` and the
   saved FPS limit is reset once to 60.
+- `scripts/apply_web_fixes_r13.mjs` - round 13 follow-up: the MSAA
+  backbuffer is resolved straight into the canvas (one full-screen blit
+  instead of two), shader/FFP draws and mipmap generations are counted in
+  the log, the shader IFC/BREAKC comparisons use the right codes
+  (`D3DSPC_LE=5` is `<=`, `D3DSPC_NE=6` is `!=`), and the full
+  SetLight struct, SetMaterial, render-state lighting and compiled shader
+  versions/constant counts are logged; the app version is `0.13 (13)`.
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).
