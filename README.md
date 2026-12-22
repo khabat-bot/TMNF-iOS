@@ -155,6 +155,10 @@ servers and game servers.
   deferred and rect-limited render-target readback, missing-texture and
   unsupported-format logging with a white DDS fallback, and fixed-function
   lighting (SetLight / LightEnable / SetMaterial -> FFP vertex shader).
+- `scripts/apply_web_fixes_r9.mjs` - round 9 follow-up: no light uniform
+  uploads while lighting is off, hidden stats DOM updates skipped, one click
+  per cursor tap (debounced), Web Audio context resume after app switches
+  (paired with the Swift audio session/interruption handling).
 - `.github/workflows/build.yml` - runs `scripts/sync_web.sh`, then builds an
   unsigned IPA artifact with XcodeGen + `xcodebuild` (same style as
   `khabat-bot/iDown`).

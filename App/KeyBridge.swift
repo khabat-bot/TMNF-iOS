@@ -142,6 +142,16 @@ enum KeyBridge {
       // page. Otherwise send a normal game mouse click at the cursor, so
       // in-game clicking works as before. Used by the cursor (Pad) mode.
       window.__tmnfCursorClick = function (clientX, clientY) {
+        // One tap must produce one click: the native tap, a synthesized page
+        // touch and a pointer release can all arrive for the same tap.
+        // Collapse repeats at the same point within 100 ms.
+        var now = performance.now();
+        if (window.__tmnfLastClickAt && now - window.__tmnfLastClickAt < 100 &&
+            Math.abs(clientX - window.__tmnfLastClickX) < 30 &&
+            Math.abs(clientY - window.__tmnfLastClickY) < 30) return 'repeat';
+        window.__tmnfLastClickAt = now;
+        window.__tmnfLastClickX = clientX;
+        window.__tmnfLastClickY = clientY;
         var el = null;
         try { el = document.elementFromPoint(clientX, clientY); } catch (e) {}
         if (el) {

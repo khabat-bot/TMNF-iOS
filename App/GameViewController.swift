@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import UniformTypeIdentifiers
+import AVFoundation
 
 final class GameViewController: UIViewController {
 
@@ -42,6 +43,7 @@ final class GameViewController: UIViewController {
     private var exeURL: URL?
     private var exeScopeActive = false
     private var didReportLoadError = false
+    private var audioObserver: NSObjectProtocol?
 
     init() {
         let webRoot = Bundle.main.url(forResource: "Web", withExtension: nil)
@@ -240,10 +242,14 @@ final class GameViewController: UIViewController {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        audioObserver = center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            self?.handleAudioInterruption(note)
+        }
     }
 
     deinit {
         pollTimer?.invalidate()
+        if let audioObserver = audioObserver { NotificationCenter.default.removeObserver(audioObserver) }
         relay.stop()
         NotificationCenter.default.removeObserver(self)
     }
@@ -558,19 +564,20 @@ final class GameViewController: UIViewController {
     }
 
     private func pollGameState() {
+        // One JS evaluation per poll: the page returns the frame profile,
+        // the texture diagnostics and whether the game screen is showing.
         pollPerf()
-        webView.evaluateJavaScript("(function(){var o=document.getElementById('overlay');return (o && o.classList.contains('hidden'))?1:0;})()") { [weak self] value, _ in
-            guard let self = self else { return }
-            let started = (value as? NSNumber)?.intValue == 1
-            guard started != self.gameStarted else { return }
-            self.gameStarted = started
-            if started { self.manualShow = false }
-            self.updateControlsVisibility()
-            // Show TMNF as "playing" on Steam while the game runs (if signed in).
-            self.steam.setGameRunning(started)
-            // The game left its screen: close the Type panel and the keyboard.
-            if !started { self.closeTypePanel() }
-        }
+    }
+
+    private func updateGameStarted(_ started: Bool) {
+        guard started != self.gameStarted else { return }
+        self.gameStarted = started
+        if started { self.manualShow = false }
+        self.updateControlsVisibility()
+        // Show TMNF as "playing" on Steam while the game runs (if signed in).
+        self.steam.setGameRunning(started)
+        // The game left its screen: close the Type panel and the keyboard.
+        if !started { self.closeTypePanel() }
     }
 
     // MARK: - Touch keys
@@ -652,7 +659,7 @@ final class GameViewController: UIViewController {
     }
 
     private func pollPerf() {
-        let js = "(function(){try{return JSON.stringify({perf:window.__tmnfPerf||null,diag:window.__tmnfDiag||null});}catch(e){return '';}})()"
+        let js = "(function(){try{return JSON.stringify({perf:window.__tmnfPerf||null,diag:window.__tmnfDiag||null,started:!!(function(){var o=document.getElementById('overlay');return o&&o.classList.contains('hidden');})()});}catch(e){return '';}})()"
         webView.evaluateJavaScript(js) { [weak self] value, _ in
             guard let self = self, let text = value as? String, !text.isEmpty,
                   let data = text.data(using: .utf8),
@@ -668,6 +675,8 @@ final class GameViewController: UIViewController {
             if let diag = root["diag"] as? [String: Any], let missing = diag["missing"] as? [String] {
                 self.missingTextures = missing
             }
+            let started = (root["started"] as? Bool) ?? ((root["started"] as? NSNumber)?.boolValue ?? self.gameStarted)
+            self.updateGameStarted(started)
             self.overlay?.setFpsTitle(self.fpsTitle())
         }
     }
@@ -677,6 +686,7 @@ final class GameViewController: UIViewController {
             return "Measured now: no data yet. 60 is the default."
         }
         var text = String(format: "Measured now: %.1f fps.", measuredFps)
+        text += fpsLimit > 0 ? " Limit: \(fpsLimit) fps." : " Limit: Max."
         if measuredRafHz > 0 {
             text += String(format: " Screen update rate in the web view: %.0f Hz.", measuredRafHz)
         }
@@ -752,7 +762,24 @@ final class GameViewController: UIViewController {
         server.ensureRunning()
         relay.start()
         steam.setAppActive(true)
+        resumeAudio()
         evaluateTouch("window.__tmnfTouch && window.__tmnfTouch.releaseAll();")
+    }
+
+    /// Reactivates the audio session and resumes the game's Web Audio context
+    /// after the app comes back from the background or an interruption.
+    private func resumeAudio() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? session.setActive(true)
+        evaluateTouch("window.__tmnfResumeAudio && window.__tmnfResumeAudio();")
+    }
+
+    private func handleAudioInterruption(_ note: Notification) {
+        let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue ?? 0
+        if type == AVAudioSession.InterruptionType.ended.rawValue {
+            resumeAudio()
+        }
     }
 
     // MARK: - Native setup exe picker

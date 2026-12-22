@@ -21,6 +21,7 @@ rm -f "$TMP/out/.nojekyll" "$TMP/out/CNAME"
 (cd "$TMP/out" && git apply --whitespace=nowarn "$ROOT/patches/web-ios-hooks.patch")
 node "$ROOT/scripts/apply_web_fixes.mjs" "$TMP/out"
 node "$ROOT/scripts/apply_web_fixes_r8.mjs" "$TMP/out"
+node "$ROOT/scripts/apply_web_fixes_r9.mjs" "$TMP/out"
 
 rm -rf Web
 mkdir Web
