@@ -1077,7 +1077,7 @@ replaceOnce(
   `    return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
   }
 
-  readRenderTargetPixels(surfPtr, rect, via) {`,
+  _recForSurface(surfPtr) {`,
   `    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
     if (status !== gl.FRAMEBUFFER_COMPLETE && globalThis.__tmnfLogOn && globalThis.__tmnfLogOn() && globalThis.__tmnfLogEvent) {
       globalThis.__tmnfLogEvent('gl', 'readback FBO incomplete 0x' + status.toString(16) +
@@ -1087,7 +1087,7 @@ replaceOnce(
     return status === gl.FRAMEBUFFER_COMPLETE;
   }
 
-  readRenderTargetPixels(surfPtr, rect, via) {`,
+  _recForSurface(surfPtr) {`,
 );
 
 console.log(`[round14] web fixes applied to ${root}`);
